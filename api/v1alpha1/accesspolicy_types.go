@@ -376,9 +376,9 @@ type AccessPolicyStatus struct {
 // +genclient
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:storageversion
 
 // XAccessPolicy is the Schema for the accesspolicies API.
+// +kubebuilder:unservedversion
 type XAccessPolicy struct {
 	metav1.TypeMeta `json:",inline"`
 
