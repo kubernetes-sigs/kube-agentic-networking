@@ -196,7 +196,7 @@ type AuthorizationRule struct {
 	// If empty or omitted, any HTTP method is allowed.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=9
-	// +listType=set
+	// +listType=atomic
 	// +optional
 	Methods []gwapiv1.HTTPMethod `json:"methods,omitempty"`
 
@@ -223,7 +223,7 @@ type AuthorizationRule struct {
 	// If empty or omitted, any host is allowed.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=10
-	// +listType=set
+	// +listType=atomic
 	// +optional
 	Hosts []gwapiv1.Hostname `json:"hosts,omitempty"`
 
@@ -233,7 +233,7 @@ type AuthorizationRule struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=10
 	// +kubebuilder:validation:XValidation:rule="self.all(p, p >= 1 && p <= 65535)",message="ports must be between 1 and 65535"
-	// +listType=set
+	// +listType=atomic
 	// +optional
 	Ports []gwapiv1.PortNumber `json:"ports,omitempty"`
 
