@@ -2074,7 +2074,8 @@ spec:
                           description: |-
                             Headers is a list of HTTP request header matchers to match against.
                             All specified headers must match (AND semantics across list items).
-                            If empty or omitted, no header checking is applied.
+                            Header names must be unique, compared case-insensitively.
+                            If omitted, no header checking is applied.
                           items:
                             description: |-
                               HTTPHeaderMatch describes how to select a HTTP route by matching HTTP request
@@ -2136,12 +2137,18 @@ spec:
                           maxItems: 10
                           minItems: 1
                           type: array
-                          x-kubernetes-list-type: atomic
+                          x-kubernetes-list-map-keys:
+                          - name
+                          x-kubernetes-list-type: map
+                          x-kubernetes-validations:
+                          - message: header names must be unique (case-insensitive)
+                            rule: self.all(h, self.filter(x, x.name.lowerAscii() ==
+                              h.name.lowerAscii()).size() == 1)
                         hosts:
                           description: |-
                             Hosts is a list of HTTP request host matchers to match against.
                             If specified, the request host / authority header must match one of the items in the list (OR semantics across list items).
-                            If empty or omitted, any host is allowed.
+                            If omitted, any host is allowed.
                           items:
                             description: |-
                               Hostname is the fully qualified domain name of a network host. This matches
@@ -2170,7 +2177,7 @@ spec:
                           description: |-
                             Methods is a list of HTTP methods to match against.
                             If specified, the request method must match one of the items in the list (OR semantics across list items).
-                            If empty or omitted, any HTTP method is allowed.
+                            If omitted, any HTTP method is allowed. Inline rules must specify at least one matcher.
                           items:
                             description: |-
                               HTTPMethod describes how to select a HTTP route by matching the HTTP
@@ -2204,7 +2211,7 @@ spec:
                           description: |-
                             Paths is a list of HTTP request path matchers to match against.
                             If specified, the request path must match one of the items in the list (OR semantics across list items).
-                            If empty or omitted, any request path is allowed.
+                            If omitted, any request path is allowed.
                           items:
                             description: HTTPPathMatch describes how to select a HTTP
                               route by matching the HTTP request path.
@@ -2282,7 +2289,7 @@ spec:
                           description: |-
                             Ports is a list of destination ports to match against.
                             If specified, the request destination port must match one of the items in the list (OR semantics across list items).
-                            If empty or omitted, any destination port is allowed.
+                            If omitted, any destination port is allowed.
                           items:
                             description: PortNumber defines a network port.
                             format: int32
@@ -2295,8 +2302,8 @@ spec:
                           - message: ports must be between 1 and 65535
                             rule: self.all(p, p >= 1 && p <= 65535)
                         type:
-                          description: AuthorizationRuleType identifies a type of
-                            authorization rule.
+                          description: Type identifies which authorization rule field
+                            is set.
                           enum:
                           - Inline
                           - CEL
@@ -2364,7 +2371,7 @@ spec:
                           description: |-
                             SPIFFE specifies an identity that is matched by this rule.
 
-                            spiffe identities must be specified as SPIFFE-formatted URIs following the pattern:
+                            SPIFFE identities must be specified as SPIFFE-formatted URIs following the pattern:
                               spiffe://<trust_domain>/<workload-identifier>
 
                             The exact workload identifier structure is implementation-specific.
@@ -2379,8 +2386,12 @@ spec:
                               identities (e.g., Service Account, SPIFFE IDs).
                             - From JWTs or other request-level authentication tokens.
                           maxLength: 2048
-                          pattern: ^spiffe://[a-z0-9._-]+(?:/[A-Za-z0-9._-]+)+$
+                          pattern: ^spiffe://[a-z0-9._-]{1,255}(?:/[A-Za-z0-9._-]+)+$
                           type: string
+                          x-kubernetes-validations:
+                          - message: SPIFFE ID path must not contain '.' or '..' segments
+                            rule: '!self.contains(''/./'') && !self.contains(''/../'')
+                              && !self.endsWith(''/.'') && !self.endsWith(''/..'')'
                         type:
                           description: Type identifies which source field is set.
                           enum:
@@ -2401,7 +2412,11 @@ spec:
                   required:
                   - name
                   type: object
+                  x-kubernetes-validations:
+                  - message: rule must specify at least one of source or authorization
+                    rule: has(self.source) || has(self.authorization)
                 maxItems: 10
+                minItems: 1
                 type: array
                 x-kubernetes-list-type: atomic
                 x-kubernetes-validations:
@@ -2472,8 +2487,8 @@ spec:
                 type: array
                 x-kubernetes-list-type: atomic
                 x-kubernetes-validations:
-                - message: All targetRefs must have the same Kind
-                  rule: self.all(ref, ref.kind == self[0].kind)
+                - message: All targetRefs must have the same Group and Kind
+                  rule: self.all(ref, ref.group == self[0].group && ref.kind == self[0].kind)
             required:
             - action
             - targetRefs

@@ -42,7 +42,7 @@ type AccessPolicySpec struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=10
 	// +listType=atomic
-	// +kubebuilder:validation:XValidation:rule="self.all(ref, ref.kind == self[0].kind)",message="All targetRefs must have the same Kind"
+	// +kubebuilder:validation:XValidation:rule="self.all(ref, ref.group == self[0].group && ref.kind == self[0].kind)",message="All targetRefs must have the same Group and Kind"
 	TargetRefs []gwapiv1.LocalPolicyTargetReferenceWithSectionName `json:"targetRefs"`
 
 	// Action specifies the action to be taken when rules match.
@@ -65,6 +65,7 @@ type AccessPolicySpec struct {
 	// - For ActionTypeExternalAuth: A request is delegated to the external authorizer if it matches any of the rules.
 	// If omitted, the policy applies to all traffic (equivalent to matching any request).
 	// +optional
+	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=10
 	// +listType=atomic
 	// +kubebuilder:validation:XValidation:rule="self.all(r, self.filter(x, x.name == r.name).size() == 1)",message="AccessRule names must be unique"
@@ -84,6 +85,7 @@ const (
 )
 
 // AccessRule specifies an authorization rule for a specified target.
+// +kubebuilder:validation:XValidation:rule="has(self.source) || has(self.authorization)",message="rule must specify at least one of source or authorization"
 type AccessRule struct {
 	// Name specifies the name of the rule.
 	// This follows the DNS Subdomain naming convention.
@@ -117,7 +119,7 @@ type AccessRuleSource struct {
 
 	// SPIFFE specifies an identity that is matched by this rule.
 	//
-	// spiffe identities must be specified as SPIFFE-formatted URIs following the pattern:
+	// SPIFFE identities must be specified as SPIFFE-formatted URIs following the pattern:
 	//   spiffe://<trust_domain>/<workload-identifier>
 	//
 	// The exact workload identifier structure is implementation-specific.
@@ -160,7 +162,8 @@ const (
 
 // AuthorizationSourceSPIFFE is a SPIFFE ID of the form spiffe://<trust_domain>/<workload-identifier>.
 // +kubebuilder:validation:MaxLength=2048
-// +kubebuilder:validation:Pattern=`^spiffe://[a-z0-9._-]+(?:/[A-Za-z0-9._-]+)+$`
+// +kubebuilder:validation:Pattern=`^spiffe://[a-z0-9._-]{1,255}(?:/[A-Za-z0-9._-]+)+$`
+// +kubebuilder:validation:XValidation:rule="!self.contains('/./') && !self.contains('/../') && !self.endsWith('/.') && !self.endsWith('/..')",message="SPIFFE ID path must not contain '.' or '..' segments"
 type AuthorizationSourceSPIFFE string
 
 // AuthorizationSourceServiceAccount identifies a Kubernetes ServiceAccount.
@@ -187,13 +190,14 @@ type AuthorizationSourceServiceAccount struct {
 // +kubebuilder:validation:XValidation:message="methods, paths, headers, hosts and ports must not be specified when type is set to 'CEL'",rule="self.type == 'CEL' ? (!has(self.methods) && !has(self.paths) && !has(self.headers) && !has(self.hosts) && !has(self.ports)) : true"
 // AuthorizationRule defines the specific authorization criteria that requests must meet.
 type AuthorizationRule struct {
+	// Type identifies which authorization rule field is set.
 	// +unionDiscriminator
 	// +required
 	Type AuthorizationRuleType `json:"type"`
 
 	// Methods is a list of HTTP methods to match against.
 	// If specified, the request method must match one of the items in the list (OR semantics across list items).
-	// If empty or omitted, any HTTP method is allowed.
+	// If omitted, any HTTP method is allowed. Inline rules must specify at least one matcher.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=9
 	// +listType=atomic
@@ -202,7 +206,7 @@ type AuthorizationRule struct {
 
 	// Paths is a list of HTTP request path matchers to match against.
 	// If specified, the request path must match one of the items in the list (OR semantics across list items).
-	// If empty or omitted, any request path is allowed.
+	// If omitted, any request path is allowed.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=10
 	// +listType=atomic
@@ -211,16 +215,19 @@ type AuthorizationRule struct {
 
 	// Headers is a list of HTTP request header matchers to match against.
 	// All specified headers must match (AND semantics across list items).
-	// If empty or omitted, no header checking is applied.
+	// Header names must be unique, compared case-insensitively.
+	// If omitted, no header checking is applied.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=10
-	// +listType=atomic
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:XValidation:rule="self.all(h, self.filter(x, x.name.lowerAscii() == h.name.lowerAscii()).size() == 1)",message="header names must be unique (case-insensitive)"
 	// +optional
 	Headers []gwapiv1.HTTPHeaderMatch `json:"headers,omitempty"`
 
 	// Hosts is a list of HTTP request host matchers to match against.
 	// If specified, the request host / authority header must match one of the items in the list (OR semantics across list items).
-	// If empty or omitted, any host is allowed.
+	// If omitted, any host is allowed.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=10
 	// +listType=atomic
@@ -229,7 +236,7 @@ type AuthorizationRule struct {
 
 	// Ports is a list of destination ports to match against.
 	// If specified, the request destination port must match one of the items in the list (OR semantics across list items).
-	// If empty or omitted, any destination port is allowed.
+	// If omitted, any destination port is allowed.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=10
 	// +kubebuilder:validation:XValidation:rule="self.all(p, p >= 1 && p <= 65535)",message="ports must be between 1 and 65535"
