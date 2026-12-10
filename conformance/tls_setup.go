@@ -17,158 +17,82 @@ limitations under the License.
 package conformance
 
 import (
-	"context"
-	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
-	"math/big"
+	"net/url"
+	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
-
-	"sigs.k8s.io/kube-agentic-networking/pkg/infra/agentidentity/localca"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/gateway-api/conformance/utils/kubernetes"
+	confsuite "sigs.k8s.io/gateway-api/conformance/utils/suite"
 )
 
-// PrepareTLSResources reads the default agentic identity CA and prepares
-// the Gateway server certificate Secret and client CA ConfigMap in the target namespace.
-func PrepareTLSResources(ctx context.Context, clientset kubernetes.Interface, namespace string) error {
-	// 1. Get default CA from system namespace
-	ca, err := getAgenticIdentityDefaultCA(ctx, clientset)
-	if err != nil {
-		return fmt.Errorf("failed to get default CA: %w", err)
-	}
+const (
+	// testerSPIFFEID is the identity of the conformance-tester Pod. The
+	// SPIFFE and ServiceAccount matching tests expect this ID.
+	testerSPIFFEID = "spiffe://cluster.local/ns/agentic-conformance-infra/sa/conformance-tester-sa"
+	// testerCertSecretName is mounted into the conformance-tester Pod
+	// (see resources/base.yaml.tmpl).
+	testerCertSecretName = "conformance-tester-mtls"
+)
 
-	// 2. Generate server cert for Gateway
-	// We use the Gateway service name or IP if known, but for conformance we can use common names
-	dnsNames := []string{
+// PrepareTLSResources creates a test CA in memory and, signed by it, the
+// Gateway server certificate and the conformance-tester client certificate.
+// It needs nothing from the implementation under test: no certificate
+// signer, no PodCertificateRequest or ClusterTrustBundle feature gates.
+func PrepareTLSResources(t *testing.T, s *confsuite.ConformanceTestSuite, namespace string) {
+	// The Gateway validates client certificates against this ConfigMap's ca.crt.
+	caConfigMap, ca, caKey := kubernetes.MustCreateCACertConfigMap(t, namespace, "gateway-client-ca")
+	require.NotNil(t, caConfigMap, "failed to create test CA")
+
+	serverSecret := kubernetes.MustCreateCASignedCertSecret(t, namespace, "gateway-server-cert", []string{
 		"conformance-primary",
 		fmt.Sprintf("conformance-primary.%s", namespace),
 		fmt.Sprintf("conformance-primary.%s.svc", namespace),
 		fmt.Sprintf("conformance-primary.%s.svc.cluster.local", namespace),
-	}
-	serverCert, serverKey, err := generateServerCert(ca, dnsNames)
-	if err != nil {
-		return fmt.Errorf("failed to generate server cert: %w", err)
-	}
+	}, ca, caKey)
 
-	// 3. Create Secret for server cert
-	err = createTLSSecret(ctx, clientset, namespace, "gateway-server-cert", serverCert, serverKey)
-	if err != nil {
-		return fmt.Errorf("failed to create server secret: %w", err)
-	}
+	testerSecret := mustCreateSPIFFEClientCertSecret(t, namespace, testerCertSecretName, testerSPIFFEID, []byte(caConfigMap.Data["ca.crt"]), ca, caKey)
 
-	// 4. Create ConfigMap for client CA
-	caCertPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.RootCertificate.Raw})
-	err = createCACertConfigMap(ctx, clientset, namespace, "gateway-client-ca", caCertPEM)
-	if err != nil {
-		return fmt.Errorf("failed to create client CA ConfigMap: %w", err)
-	}
-
-	return nil
+	s.Applier.MustApplyObjectsWithCleanup(t, s.Client, s.TimeoutConfig, []client.Object{caConfigMap, serverSecret, testerSecret}, s.Cleanup)
 }
 
-func getAgenticIdentityDefaultCA(ctx context.Context, kc kubernetes.Interface) (*localca.CA, error) {
-	secret, err := kc.CoreV1().Secrets("agentic-net-system").Get(ctx, "agentic-identity-ca-pool", metav1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get secret agentic-identity-ca-pool: %w", err)
-	}
-	poolBytes, ok := secret.Data["ca-pool.json"]
-	if !ok {
-		return nil, fmt.Errorf("secret agentic-identity-ca-pool missing key ca-pool.json")
-	}
-	pool, err := localca.Unmarshal(poolBytes)
-	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal CA pool: %w", err)
-	}
-	if len(pool.CAs) == 0 {
-		return nil, fmt.Errorf("CA pool is empty")
-	}
-	return pool.CAs[0], nil
-}
+// mustCreateSPIFFEClientCertSecret returns a TLS Secret holding a client
+// certificate whose URI SAN is spiffeID, signed by ca. The Secret also holds
+// caPEM, the CA certificate, as ca.crt.
+func mustCreateSPIFFEClientCertSecret(t *testing.T, namespace, name, spiffeID string, caPEM []byte, ca *x509.Certificate, caKey *rsa.PrivateKey) *corev1.Secret {
+	id, err := url.Parse(spiffeID)
+	require.NoError(t, err, "invalid SPIFFE ID")
 
-func generateServerCert(ca *localca.CA, dnsNames []string) (certPEM, keyPEM []byte, err error) {
-	serverPubKey, serverPrivKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to generate server key: %w", err)
-	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err, "failed to generate client key")
 
-	notBefore := time.Now()
-	notAfter := notBefore.Add(365 * 24 * time.Hour)
-
-	serialNumberLimit := new(big.Int).Lsh(big.NewInt(1), 128)
-	serialNumber, err := rand.Int(rand.Reader, serialNumberLimit)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to generate serial number: %w", err)
-	}
-
-	serverTemplate := &x509.Certificate{
-		SerialNumber:          serialNumber,
-		NotBefore:             notBefore,
-		NotAfter:              notAfter,
-		IsCA:                  false,
-		BasicConstraintsValid: true,
+	now := time.Now()
+	// A nil SerialNumber makes CreateCertificate pick a random one.
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		NotBefore:             now,
+		NotAfter:              now.Add(24 * time.Hour),
+		URIs:                  []*url.URL{id},
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		Subject:               pkix.Name{CommonName: "conformance-primary"},
-		DNSNames:              dnsNames,
-	}
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		BasicConstraintsValid: true,
+	}, ca, &key.PublicKey, caKey)
+	require.NoError(t, err, "failed to create client certificate")
 
-	serverDER, err := x509.CreateCertificate(rand.Reader, serverTemplate, ca.RootCertificate, serverPubKey, ca.SigningKey)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create server certificate: %w", err)
-	}
-
-	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverDER})
-
-	privKeyBytes, err := x509.MarshalPKCS8PrivateKey(serverPrivKey)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to marshal private key: %w", err)
-	}
-	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privKeyBytes})
-
-	return certPEM, keyPEM, nil
-}
-
-func createTLSSecret(ctx context.Context, kc kubernetes.Interface, namespace, name string, certPEM, keyPEM []byte) error {
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-		},
-		Type: corev1.SecretTypeTLS,
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+		Type:       corev1.SecretTypeTLS,
 		Data: map[string][]byte{
-			corev1.TLSCertKey:       certPEM,
-			corev1.TLSPrivateKeyKey: keyPEM,
+			corev1.TLSCertKey:              pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+			corev1.TLSPrivateKeyKey:        pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}),
+			corev1.ServiceAccountRootCAKey: caPEM,
 		},
 	}
-
-	_, err := kc.CoreV1().Secrets(namespace).Create(ctx, secret, metav1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
-		_, err = kc.CoreV1().Secrets(namespace).Update(ctx, secret, metav1.UpdateOptions{})
-	}
-	return err
-}
-
-func createCACertConfigMap(ctx context.Context, kc kubernetes.Interface, namespace, name string, caCertPEM []byte) error {
-	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-		},
-		Data: map[string]string{
-			corev1.ServiceAccountRootCAKey: string(caCertPEM),
-		},
-	}
-
-	_, err := kc.CoreV1().ConfigMaps(namespace).Create(ctx, cm, metav1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
-		_, err = kc.CoreV1().ConfigMaps(namespace).Update(ctx, cm, metav1.UpdateOptions{})
-	}
-	return err
 }
