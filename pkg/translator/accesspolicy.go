@@ -344,7 +344,7 @@ func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rul
 	}
 
 	// Fail closed: never translate a malformed authorization block into allow-any.
-	if err := ValidateAuthorization(rule.Authorization); err != nil {
+	if err := ValidateRule(rule); err != nil {
 		klog.Errorf("Skipping rule %q: %v", rule.Name, err)
 		return nil
 	}

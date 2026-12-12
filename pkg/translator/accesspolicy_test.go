@@ -154,7 +154,7 @@ func TestBuildGatewayLevelRBACFilters(t *testing.T) {
 							},
 						},
 						Action: agenticv1alpha2.ActionTypeAllow,
-						Rules:  []agenticv1alpha2.AccessRule{{Name: "rule-name"}},
+						Rules:  []agenticv1alpha2.AccessRule{{Name: "rule-name", Source: &agenticv1alpha2.AccessRuleSource{Type: agenticv1alpha2.AuthorizationSourceTypeServiceAccount, ServiceAccount: &agenticv1alpha2.AuthorizationSourceServiceAccount{Name: "sa", Namespace: "ns"}}}},
 					},
 					Status: acceptedStatus,
 				},
@@ -166,13 +166,13 @@ func TestBuildGatewayLevelRBACFilters(t *testing.T) {
 			expectedRules: map[string]map[string]expectedRule{
 				gwName: {
 					"multi-gw-policy-rule-name": {
-						principal:           "",
+						principal:           "spiffe://" + testTrustDomain + "/ns/ns/sa/sa",
 						expectAnyPermission: true,
 					},
 				},
 				"other-gw": {
 					"multi-gw-policy-rule-name": {
-						principal:           "",
+						principal:           "spiffe://" + testTrustDomain + "/ns/ns/sa/sa",
 						expectAnyPermission: true,
 					},
 				},
@@ -190,7 +190,7 @@ func TestBuildGatewayLevelRBACFilters(t *testing.T) {
 				_ = agenticInformerFactory.Agentic().V1alpha2().XAccessPolicies().Informer().GetIndexer().Add(p)
 			}
 
-			tr := &Translator{accessPolicyLister: lister}
+			tr := &Translator{accessPolicyLister: lister, agenticIdentityTrustDomain: testTrustDomain}
 
 			for gwn, expectedNames := range tt.gatewaysToCheck {
 				gw := &gatewayv1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: gwn, Namespace: ns}}
@@ -326,7 +326,7 @@ func TestBuildBackendLevelRBACOverrides(t *testing.T) {
 							},
 						},
 						Action: agenticv1alpha2.ActionTypeAllow,
-						Rules:  []agenticv1alpha2.AccessRule{{Name: "rule-name"}},
+						Rules:  []agenticv1alpha2.AccessRule{{Name: "rule-name", Source: &agenticv1alpha2.AccessRuleSource{Type: agenticv1alpha2.AuthorizationSourceTypeServiceAccount, ServiceAccount: &agenticv1alpha2.AuthorizationSourceServiceAccount{Name: "sa", Namespace: "ns"}}}},
 					},
 					Status: acceptedStatus,
 				},
@@ -338,13 +338,13 @@ func TestBuildBackendLevelRBACOverrides(t *testing.T) {
 			expectedRules: map[string]map[string]expectedRule{
 				beName: {
 					"multi-be-policy-rule-name": {
-						principal:           "",
+						principal:           "spiffe://" + testTrustDomain + "/ns/ns/sa/sa",
 						expectAnyPermission: true,
 					},
 				},
 				"other-backend": {
 					"multi-be-policy-rule-name": {
-						principal:           "",
+						principal:           "spiffe://" + testTrustDomain + "/ns/ns/sa/sa",
 						expectAnyPermission: true,
 					},
 				},
@@ -362,7 +362,7 @@ func TestBuildBackendLevelRBACOverrides(t *testing.T) {
 				_ = agenticInformerFactory.Agentic().V1alpha2().XAccessPolicies().Informer().GetIndexer().Add(p)
 			}
 
-			tr := &Translator{accessPolicyLister: lister}
+			tr := &Translator{accessPolicyLister: lister, agenticIdentityTrustDomain: testTrustDomain}
 
 			for ben, expectedFilterNames := range tt.backendsToCheck {
 				xbackend := &agenticv0alpha0.XBackend{ObjectMeta: metav1.ObjectMeta{Name: ben, Namespace: ns}}
@@ -403,6 +403,10 @@ func TestBuildRBACConfigWithoutCommonPolicies(t *testing.T) {
 			Rules: []agenticv1alpha2.AccessRule{
 				{
 					Name: "custom-rule",
+					Authorization: &agenticv1alpha2.AuthorizationRule{
+						Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
+						Methods: []gatewayv1.HTTPMethod{gatewayv1.HTTPMethodGet},
+					},
 				},
 			},
 		},
@@ -424,8 +428,8 @@ func TestBuildRBACConfigWithoutCommonPolicies(t *testing.T) {
 	}
 
 	permissions := rbacPolicy.GetPermissions()
-	if len(permissions) != 1 || !permissions[0].GetAny() {
-		t.Errorf("Expected 'Any' permission for empty methods and skipped base methods")
+	if len(permissions) != 1 || permissions[0].GetAny() {
+		t.Errorf("Expected a single method permission, not Any")
 	}
 }
 

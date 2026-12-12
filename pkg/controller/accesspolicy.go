@@ -373,7 +373,7 @@ func (c *Controller) validateRules(ctx context.Context, policy *agenticv1alpha2.
 	}
 
 	for _, rule := range policy.Spec.Rules {
-		if err := translator.ValidateAuthorization(rule.Authorization); err != nil {
+		if err := translator.ValidateRule(rule); err != nil {
 			c.rejectPolicyForAllTargets(ctx, policy, gwapiv1.PolicyReasonInvalid, fmt.Sprintf("rule %q: %v", rule.Name, err))
 			return false
 		}

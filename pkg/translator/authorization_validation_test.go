@@ -19,6 +19,7 @@ package translator
 import (
 	"testing"
 
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 	agenticv1alpha2 "sigs.k8s.io/kube-agentic-networking/api/v1alpha2"
 )
 
@@ -30,9 +31,9 @@ func TestValidateAuthorization(t *testing.T) {
 	}{
 		{"nil authorization allows all", nil, false},
 		{"inline without matchers", &agenticv1alpha2.AuthorizationRule{Type: agenticv1alpha2.AuthorizationRuleTypeInline}, true},
-		{"inline with empty headers", &agenticv1alpha2.AuthorizationRule{Type: agenticv1alpha2.AuthorizationRuleTypeInline, Headers: []agenticv1alpha2.HTTPHeaderMatch{}}, true},
-		{"inline with ports only", &agenticv1alpha2.AuthorizationRule{Type: agenticv1alpha2.AuthorizationRuleTypeInline, Ports: []agenticv1alpha2.PortNumber{8080}}, false},
-		{"inline with a header", &agenticv1alpha2.AuthorizationRule{Type: agenticv1alpha2.AuthorizationRuleTypeInline, Headers: []agenticv1alpha2.HTTPHeaderMatch{{Name: "x-example", Value: "v"}}}, false},
+		{"inline with empty headers", &agenticv1alpha2.AuthorizationRule{Type: agenticv1alpha2.AuthorizationRuleTypeInline, Headers: []gatewayv1.HTTPHeaderMatch{}}, true},
+		{"inline with ports only", &agenticv1alpha2.AuthorizationRule{Type: agenticv1alpha2.AuthorizationRuleTypeInline, Ports: []gatewayv1.PortNumber{8080}}, false},
+		{"inline with a header", &agenticv1alpha2.AuthorizationRule{Type: agenticv1alpha2.AuthorizationRuleTypeInline, Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-example", Value: "v"}}}, false},
 		{"cel without cel field", &agenticv1alpha2.AuthorizationRule{Type: agenticv1alpha2.AuthorizationRuleTypeCEL}, true},
 		{"cel with expression", &agenticv1alpha2.AuthorizationRule{Type: agenticv1alpha2.AuthorizationRuleTypeCEL, CEL: &agenticv1alpha2.AccessPolicyCELRule{Expression: "true"}}, false},
 		{"unknown type", &agenticv1alpha2.AuthorizationRule{Type: "Bogus"}, true},
@@ -48,14 +49,14 @@ func TestValidateAuthorization(t *testing.T) {
 
 func TestTranslateAccessRuleToRBACPolicyFailsClosed(t *testing.T) {
 	tr := &Translator{}
-	source := agenticv1alpha2.AccessRuleSource{
+	source := &agenticv1alpha2.AccessRuleSource{
 		Type:           agenticv1alpha2.AuthorizationSourceTypeServiceAccount,
 		ServiceAccount: &agenticv1alpha2.AuthorizationSourceServiceAccount{Name: "sa", Namespace: "ns"},
 	}
 
 	// Positive control: a well-formed rule from the same source translates.
 	ok := agenticv1alpha2.AccessRule{Name: "ok", Source: source, Authorization: &agenticv1alpha2.AuthorizationRule{
-		Type: agenticv1alpha2.AuthorizationRuleTypeInline, Methods: []agenticv1alpha2.HTTPMethod{"GET"}}}
+		Type: agenticv1alpha2.AuthorizationRuleTypeInline, Methods: []gatewayv1.HTTPMethod{"GET"}}}
 	if tr.translateAccessRuleToRBACPolicy("ns", ok) == nil {
 		t.Fatal("expected the control rule to translate")
 	}
@@ -81,7 +82,7 @@ func TestTranslateAccessPolicyToRBACSkipsRulesWithMalformedAuthorization(t *test
 		wantPolicies int
 	}{
 		{"control: inline with a method is translated", &agenticv1alpha2.AuthorizationRule{
-			Type: agenticv1alpha2.AuthorizationRuleTypeInline, Methods: []agenticv1alpha2.HTTPMethod{"GET"}}, 1},
+			Type: agenticv1alpha2.AuthorizationRuleTypeInline, Methods: []gatewayv1.HTTPMethod{"GET"}}, 1},
 		{"inline without matchers is skipped", &agenticv1alpha2.AuthorizationRule{
 			Type: agenticv1alpha2.AuthorizationRuleTypeInline}, 0},
 		{"cel without cel field is skipped", &agenticv1alpha2.AuthorizationRule{
