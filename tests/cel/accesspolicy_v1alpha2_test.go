@@ -27,10 +27,11 @@ import (
 
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 	"sigs.k8s.io/kube-agentic-networking/api/v1alpha2"
 )
 
-func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
+func TestValidateXAccessPolicyV1Alpha2(t *testing.T) {
 	ctx := context.Background()
 	basePolicy := v1alpha2.XAccessPolicy{
 		ObjectMeta: metav1.ObjectMeta{
@@ -86,7 +87,7 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 			mutate: func(p *v1alpha2.XAccessPolicy) {
 				p.Spec.Rules[0].Authorization = &v1alpha2.AuthorizationRule{
 					Type:    v1alpha2.AuthorizationRuleTypeInline,
-					Methods: []v1alpha2.HTTPMethod{"GET"},
+					Methods: []gatewayv1.HTTPMethod{"GET"},
 				}
 			},
 		},
@@ -101,7 +102,7 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 					},
 				})
 			},
-			wantErrors: []string{"All targetRefs must have the same Kind"},
+			wantErrors: []string{"All targetRefs must have the same Group and Kind"},
 		},
 		{
 			desc: "valid policy with ExternalAuth action",
@@ -148,7 +149,7 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 					SPIFFE: &spiffe,
 				}
 			},
-			wantErrors: []string{"spec.rules[0].source.spiffe in body should match '^spiffe://[a-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$'"},
+			wantErrors: []string{"spec.rules[0].source.spiffe in body should match '^spiffe://[a-z0-9._-]{1,255}(?:/[A-Za-z0-9._-]+)+$'"},
 		},
 		{
 			desc: "valid SPIFFE ID",
