@@ -266,7 +266,7 @@ func TestHasAccessPoliciesTargetingGateway(t *testing.T) {
 						},
 					},
 				},
-				Rules: []agenticv1alpha2.AccessRule{{Name: "r1", Source: agenticv1alpha2.AccessRuleSource{Type: agenticv1alpha2.AuthorizationSourceTypeSPIFFE}}},
+				Rules: []agenticv1alpha2.AccessRule{{Name: "r1", Source: &agenticv1alpha2.AccessRuleSource{Type: agenticv1alpha2.AuthorizationSourceTypeSPIFFE}}},
 			},
 		}
 		if err := indexer.Add(policy); err != nil {
@@ -297,7 +297,7 @@ func TestHasAccessPoliciesTargetingGateway(t *testing.T) {
 						},
 					},
 				},
-				Rules: []agenticv1alpha2.AccessRule{{Name: "r1", Source: agenticv1alpha2.AccessRuleSource{Type: agenticv1alpha2.AuthorizationSourceTypeSPIFFE}}},
+				Rules: []agenticv1alpha2.AccessRule{{Name: "r1", Source: &agenticv1alpha2.AccessRuleSource{Type: agenticv1alpha2.AuthorizationSourceTypeSPIFFE}}},
 			},
 		}
 		if err := indexer.Add(policy); err != nil {
@@ -328,7 +328,7 @@ func TestHasAccessPoliciesTargetingGateway(t *testing.T) {
 						},
 					},
 				},
-				Rules: []agenticv1alpha2.AccessRule{{Name: "r1", Source: agenticv1alpha2.AccessRuleSource{Type: agenticv1alpha2.AuthorizationSourceTypeSPIFFE}}},
+				Rules: []agenticv1alpha2.AccessRule{{Name: "r1", Source: &agenticv1alpha2.AccessRuleSource{Type: agenticv1alpha2.AuthorizationSourceTypeSPIFFE}}},
 			},
 		}
 		if err := indexer.Add(policy); err != nil {

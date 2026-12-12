@@ -51,7 +51,7 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 			Rules: []v1alpha2.AccessRule{
 				{
 					Name: "rule-1",
-					Source: v1alpha2.AccessRuleSource{
+					Source: &v1alpha2.AccessRuleSource{
 						Type: v1alpha2.AuthorizationSourceTypeServiceAccount,
 						ServiceAccount: &v1alpha2.AuthorizationSourceServiceAccount{
 							Name: "sa-1",
@@ -111,7 +111,7 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 			mutate: func(p *v1alpha2.XAccessPolicy) {
 				p.Spec.Rules = append(p.Spec.Rules, v1alpha2.AccessRule{
 					Name: "rule-1",
-					Source: v1alpha2.AccessRuleSource{
+					Source: &v1alpha2.AccessRuleSource{
 						Type: v1alpha2.AuthorizationSourceTypeServiceAccount,
 						ServiceAccount: &v1alpha2.AuthorizationSourceServiceAccount{
 							Name: "sa-2",
@@ -125,7 +125,7 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 			desc: "invalid SPIFFE ID pattern",
 			mutate: func(p *v1alpha2.XAccessPolicy) {
 				spiffe := v1alpha2.AuthorizationSourceSPIFFE("not-a-spiffe-id")
-				p.Spec.Rules[0].Source = v1alpha2.AccessRuleSource{
+				p.Spec.Rules[0].Source = &v1alpha2.AccessRuleSource{
 					Type:   v1alpha2.AuthorizationSourceTypeSPIFFE,
 					SPIFFE: &spiffe,
 				}
@@ -136,7 +136,7 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 			desc: "valid SPIFFE ID",
 			mutate: func(p *v1alpha2.XAccessPolicy) {
 				spiffe := v1alpha2.AuthorizationSourceSPIFFE("spiffe://trust.domain/workload")
-				p.Spec.Rules[0].Source = v1alpha2.AccessRuleSource{
+				p.Spec.Rules[0].Source = &v1alpha2.AccessRuleSource{
 					Type:   v1alpha2.AuthorizationSourceTypeSPIFFE,
 					SPIFFE: &spiffe,
 				}
@@ -170,7 +170,7 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 				for i := 0; i < 10; i++ {
 					p.Spec.Rules = append(p.Spec.Rules, v1alpha2.AccessRule{
 						Name: fmt.Sprintf("rule-%d", i+2),
-						Source: v1alpha2.AccessRuleSource{
+						Source: &v1alpha2.AccessRuleSource{
 							Type: v1alpha2.AuthorizationSourceTypeServiceAccount,
 							ServiceAccount: &v1alpha2.AuthorizationSourceServiceAccount{
 								Name: "sa-1",

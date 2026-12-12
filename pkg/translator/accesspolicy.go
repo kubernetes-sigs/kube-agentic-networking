@@ -509,22 +509,22 @@ func translateInlineAttributesToRBACPermission(auth *agenticv1alpha2.Authorizati
 	}
 }
 
-func translateHTTPPathMatch(path agenticv1alpha2.HTTPPathMatch) *matcherv3.StringMatcher {
+func translateHTTPPathMatch(path gatewayv1.HTTPPathMatch) *matcherv3.StringMatcher {
 	val := ""
 	if path.Value != nil {
 		val = *path.Value
 	}
 	sm := &matcherv3.StringMatcher{}
-	matchType := agenticv1alpha2.PathMatchPathPrefix
+	matchType := gatewayv1.PathMatchPathPrefix
 	if path.Type != nil {
 		matchType = *path.Type
 	}
 	switch matchType {
-	case agenticv1alpha2.PathMatchExact:
+	case gatewayv1.PathMatchExact:
 		sm.MatchPattern = &matcherv3.StringMatcher_Exact{Exact: val}
-	case agenticv1alpha2.PathMatchPathPrefix:
+	case gatewayv1.PathMatchPathPrefix:
 		sm.MatchPattern = &matcherv3.StringMatcher_Prefix{Prefix: val}
-	case agenticv1alpha2.PathMatchRegularExpression:
+	case gatewayv1.PathMatchRegularExpression:
 		sm.MatchPattern = &matcherv3.StringMatcher_SafeRegex{
 			SafeRegex: &matcherv3.RegexMatcher{
 				EngineType: &matcherv3.RegexMatcher_GoogleRe2{GoogleRe2: &matcherv3.RegexMatcher_GoogleRE2{}},
@@ -537,16 +537,16 @@ func translateHTTPPathMatch(path agenticv1alpha2.HTTPPathMatch) *matcherv3.Strin
 	return sm
 }
 
-func translateHTTPHeaderMatch(header agenticv1alpha2.HTTPHeaderMatch) *routev3.HeaderMatcher {
+func translateHTTPHeaderMatch(header gatewayv1.HTTPHeaderMatch) *routev3.HeaderMatcher {
 	sm := &matcherv3.StringMatcher{}
-	matchType := agenticv1alpha2.HeaderMatchExact
+	matchType := gatewayv1.HeaderMatchExact
 	if header.Type != nil {
 		matchType = *header.Type
 	}
 	switch matchType {
-	case agenticv1alpha2.HeaderMatchExact:
+	case gatewayv1.HeaderMatchExact:
 		sm.MatchPattern = &matcherv3.StringMatcher_Exact{Exact: header.Value}
-	case agenticv1alpha2.HeaderMatchRegularExpression:
+	case gatewayv1.HeaderMatchRegularExpression:
 		sm.MatchPattern = &matcherv3.StringMatcher_SafeRegex{
 			SafeRegex: &matcherv3.RegexMatcher{
 				EngineType: &matcherv3.RegexMatcher_GoogleRe2{GoogleRe2: &matcherv3.RegexMatcher_GoogleRE2{}},
@@ -563,7 +563,10 @@ func translateHTTPHeaderMatch(header agenticv1alpha2.HTTPHeaderMatch) *routev3.H
 }
 
 // ruleSourceToPrincipalName converts an AccessRule source into a SPIFFE ID string.
-func (t *Translator) ruleSourceToPrincipalName(policyNamespace string, source agenticv1alpha2.AccessRuleSource) string {
+func (t *Translator) ruleSourceToPrincipalName(policyNamespace string, source *agenticv1alpha2.AccessRuleSource) string {
+	if source == nil {
+		return "" // no source: caller treats "" as any principal
+	}
 	switch source.Type {
 	case agenticv1alpha2.AuthorizationSourceTypeSPIFFE:
 		if source.SPIFFE != nil {

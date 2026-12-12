@@ -269,7 +269,7 @@ func (c *Controller) isPolicyUnderTargetLimit(ctx context.Context, policy *agent
 		message := "AccessPolicy accepted for target"
 
 		if !shouldAccept {
-			reason = agenticv1alpha2.PolicyLimitPerTargetExceeded
+			reason = agenticv1alpha2.PolicyReasonLimitPerTargetExceeded
 			message = failureMessage
 		}
 

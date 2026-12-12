@@ -630,7 +630,7 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 				p := newTestAccessPolicy("policy-1", "default", "dummy", "Gateway", "spiffe://example.com/ns/default/sa/caller")
 				p.Spec.Rules[0].Authorization = &agenticv1alpha2.AuthorizationRule{
 					Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
-					Headers: []agenticv1alpha2.HTTPHeaderMatch{{Name: "x-tool", Value: "tool-1"}},
+					Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-tool", Value: "tool-1"}},
 				}
 				return p
 			}(),
@@ -697,7 +697,7 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 					Rules: []agenticv1alpha2.AccessRule{
 						{
 							Name: "rule-1",
-							Source: agenticv1alpha2.AccessRuleSource{
+							Source: &agenticv1alpha2.AccessRuleSource{
 								Type: agenticv1alpha2.AuthorizationSourceTypeServiceAccount,
 								ServiceAccount: &agenticv1alpha2.AuthorizationSourceServiceAccount{
 									Name:      "my-sa",
@@ -706,12 +706,12 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 							},
 							Authorization: &agenticv1alpha2.AuthorizationRule{
 								Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
-								Headers: []agenticv1alpha2.HTTPHeaderMatch{{Name: "x-tool", Value: "tool-a"}},
+								Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-tool", Value: "tool-a"}},
 							},
 						},
 						{
 							Name: "rule-2",
-							Source: agenticv1alpha2.AccessRuleSource{
+							Source: &agenticv1alpha2.AccessRuleSource{
 								Type: agenticv1alpha2.AuthorizationSourceTypeSPIFFE,
 								SPIFFE: func() *agenticv1alpha2.AuthorizationSourceSPIFFE {
 									s := agenticv1alpha2.AuthorizationSourceSPIFFE("spiffe://example.com/ns/default/sa/caller")
@@ -720,7 +720,7 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 							},
 							Authorization: &agenticv1alpha2.AuthorizationRule{
 								Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
-								Headers: []agenticv1alpha2.HTTPHeaderMatch{{Name: "x-tool", Type: regexMatchType(), Value: "^(tool-b|tool-c)$"}},
+								Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-tool", Type: regexMatchType(), Value: "^(tool-b|tool-c)$"}},
 							},
 						},
 					},
@@ -755,7 +755,7 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 					Rules: []agenticv1alpha2.AccessRule{
 						{
 							Name: "rule-1",
-							Source: agenticv1alpha2.AccessRuleSource{
+							Source: &agenticv1alpha2.AccessRuleSource{
 								Type: agenticv1alpha2.AuthorizationSourceTypeServiceAccount,
 								ServiceAccount: &agenticv1alpha2.AuthorizationSourceServiceAccount{
 									Name: "my-sa",
@@ -764,7 +764,7 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 							},
 							Authorization: &agenticv1alpha2.AuthorizationRule{
 								Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
-								Headers: []agenticv1alpha2.HTTPHeaderMatch{{Name: "x-tool", Value: "tool-1"}},
+								Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-tool", Value: "tool-1"}},
 							},
 						},
 					},
@@ -798,7 +798,7 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 					Rules: []agenticv1alpha2.AccessRule{
 						{
 							Name: "rule-ext-auth",
-							Source: agenticv1alpha2.AccessRuleSource{
+							Source: &agenticv1alpha2.AccessRuleSource{
 								Type: agenticv1alpha2.AuthorizationSourceTypeSPIFFE,
 								SPIFFE: func() *agenticv1alpha2.AuthorizationSourceSPIFFE {
 									s := agenticv1alpha2.AuthorizationSourceSPIFFE("spiffe://example.com/ns/default/sa/caller")
@@ -1053,8 +1053,8 @@ func findHeaderMatch(p *rbacconfigv3.Permission, name string) (exact, regex stri
 	return "", "", false
 }
 
-func regexMatchType() *agenticv1alpha2.HeaderMatchType {
-	m := agenticv1alpha2.HeaderMatchRegularExpression
+func regexMatchType() *gatewayv1.HeaderMatchType {
+	m := gatewayv1.HeaderMatchRegularExpression
 	return &m
 }
 
@@ -1076,8 +1076,8 @@ func TestTranslateInlineAttributesToRBACPermission(t *testing.T) {
 		{
 			name: "methods and paths",
 			auth: &agenticv1alpha2.AuthorizationRule{
-				Methods: []agenticv1alpha2.HTTPMethod{"GET", "POST"},
-				Paths: []agenticv1alpha2.HTTPPathMatch{
+				Methods: []gatewayv1.HTTPMethod{"GET", "POST"},
+				Paths: []gatewayv1.HTTPPathMatch{
 					{Value: func(s string) *string { return &s }("/health")},
 				},
 			},
@@ -1091,11 +1091,11 @@ func TestTranslateInlineAttributesToRBACPermission(t *testing.T) {
 		{
 			name: "headers, hosts, and ports",
 			auth: &agenticv1alpha2.AuthorizationRule{
-				Headers: []agenticv1alpha2.HTTPHeaderMatch{
+				Headers: []gatewayv1.HTTPHeaderMatch{
 					{Name: "x-role", Value: "admin"},
 				},
-				Hosts: []agenticv1alpha2.Hostname{".example.com"},
-				Ports: []agenticv1alpha2.PortNumber{8080},
+				Hosts: []gatewayv1.Hostname{".example.com"},
+				Ports: []gatewayv1.PortNumber{8080},
 			},
 			check: func(t *testing.T, p *rbacconfigv3.Permission) {
 				andRules := p.GetAndRules()
@@ -1120,8 +1120,8 @@ func TestTranslateAccessRuleToRBACPolicy(t *testing.T) {
 		Name: "test-rule",
 		Authorization: &agenticv1alpha2.AuthorizationRule{
 			Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
-			Methods: []agenticv1alpha2.HTTPMethod{"GET"},
-			Headers: []agenticv1alpha2.HTTPHeaderMatch{{Name: "x-example", Value: "v"}},
+			Methods: []gatewayv1.HTTPMethod{"GET"},
+			Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-example", Value: "v"}},
 		},
 	}
 	policy := tr.translateAccessRuleToRBACPolicy("default", rule)

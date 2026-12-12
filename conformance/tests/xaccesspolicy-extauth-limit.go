@@ -71,7 +71,7 @@ var XAccessPolicyExtAuthLimit = suite.ConformanceTest{
 			}
 
 			// We check if it has Accepted=False with reason LimitPerTargetExceeded
-			rejected := hasCondition(policy2, string(v1alpha2.PolicyConditionAccepted), metav1.ConditionFalse, string(v1alpha2.PolicyLimitPerTargetExceeded))
+			rejected := hasCondition(policy2, string(v1alpha2.PolicyConditionAccepted), metav1.ConditionFalse, string(v1alpha2.PolicyReasonLimitPerTargetExceeded))
 			t.Logf("XAccessPolicy %s rejected status: %v", policy2Name.Name, rejected)
 			return rejected, nil
 		})

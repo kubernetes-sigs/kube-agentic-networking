@@ -121,7 +121,7 @@ func newTestAccessPolicy(name, ns, targetName, targetKind, principal string) *ag
 			Action: agenticv1alpha2.ActionTypeAllow,
 			Rules: []agenticv1alpha2.AccessRule{{
 				Name: "rule-1",
-				Source: agenticv1alpha2.AccessRuleSource{
+				Source: &agenticv1alpha2.AccessRuleSource{
 					Type:   agenticv1alpha2.AuthorizationSourceTypeSPIFFE,
 					SPIFFE: (*agenticv1alpha2.AuthorizationSourceSPIFFE)(&principal),
 				},
