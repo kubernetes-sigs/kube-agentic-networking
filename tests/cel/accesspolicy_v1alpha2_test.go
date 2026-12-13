@@ -27,7 +27,6 @@ import (
 
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 	"sigs.k8s.io/kube-agentic-networking/api/v1alpha2"
 )
 
@@ -87,7 +86,7 @@ func TestValidateXAccessPolicyV1Alpha2(t *testing.T) {
 			mutate: func(p *v1alpha2.XAccessPolicy) {
 				p.Spec.Rules[0].Authorization = &v1alpha2.AuthorizationRule{
 					Type:    v1alpha2.AuthorizationRuleTypeInline,
-					Methods: []gatewayv1.HTTPMethod{"GET"},
+					Methods: []gwapiv1.HTTPMethod{"GET"},
 				}
 			},
 		},

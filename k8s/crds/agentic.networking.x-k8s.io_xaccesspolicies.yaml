@@ -2316,11 +2316,6 @@ spec:
                         rule: 'self.type == ''CEL'' ? has(self.cel) : true'
                       - message: cel must not be specified when type is set to 'Inline'
                         rule: 'self.type == ''Inline'' ? !has(self.cel) : true'
-                      - message: Inline authorization must specify at least one matcher
-                          (methods, paths, headers, hosts, or ports)
-                        rule: 'self.type == ''Inline'' ? (has(self.methods) || has(self.paths)
-                          || has(self.headers) || has(self.hosts) || has(self.ports))
-                          : true'
                       - message: methods, paths, headers, hosts and ports must not
                           be specified when type is set to 'CEL'
                         rule: 'self.type == ''CEL'' ? (!has(self.methods) && !has(self.paths)
