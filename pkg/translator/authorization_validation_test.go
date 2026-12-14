@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
 	agenticv1alpha2 "sigs.k8s.io/kube-agentic-networking/api/v1alpha2"
 )
 
@@ -56,7 +57,8 @@ func TestTranslateAccessRuleToRBACPolicyFailsClosed(t *testing.T) {
 
 	// Positive control: a well-formed rule from the same source translates.
 	ok := agenticv1alpha2.AccessRule{Name: "ok", Source: source, Authorization: &agenticv1alpha2.AuthorizationRule{
-		Type: agenticv1alpha2.AuthorizationRuleTypeInline, Methods: []gatewayv1.HTTPMethod{"GET"}}}
+		Type: agenticv1alpha2.AuthorizationRuleTypeInline, Methods: []gatewayv1.HTTPMethod{"GET"},
+	}}
 	if tr.translateAccessRuleToRBACPolicy("ns", ok) == nil {
 		t.Fatal("expected the control rule to translate")
 	}
@@ -82,11 +84,14 @@ func TestTranslateAccessPolicyToRBACSkipsRulesWithMalformedAuthorization(t *test
 		wantPolicies int
 	}{
 		{"control: inline with a method is translated", &agenticv1alpha2.AuthorizationRule{
-			Type: agenticv1alpha2.AuthorizationRuleTypeInline, Methods: []gatewayv1.HTTPMethod{"GET"}}, 1},
+			Type: agenticv1alpha2.AuthorizationRuleTypeInline, Methods: []gatewayv1.HTTPMethod{"GET"},
+		}, 1},
 		{"inline without matchers is skipped", &agenticv1alpha2.AuthorizationRule{
-			Type: agenticv1alpha2.AuthorizationRuleTypeInline}, 0},
+			Type: agenticv1alpha2.AuthorizationRuleTypeInline,
+		}, 0},
 		{"cel without cel field is skipped", &agenticv1alpha2.AuthorizationRule{
-			Type: agenticv1alpha2.AuthorizationRuleTypeCEL}, 0},
+			Type: agenticv1alpha2.AuthorizationRuleTypeCEL,
+		}, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

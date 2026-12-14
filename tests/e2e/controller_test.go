@@ -959,11 +959,12 @@ func (m *mcpTestSession) doMCPRequest(t *testing.T, method, paramsJSON string) (
 		var pj struct {
 			Name string `json:"name"`
 		}
-		if err := json.Unmarshal([]byte(paramsJSON), &pj); err == nil && pj.Name != "" {
+		if jerr := json.Unmarshal([]byte(paramsJSON), &pj); jerr == nil && pj.Name != "" {
 			nameHdr = []string{"-H", "Mcp-Name: " + pj.Name}
 		}
 	}
-	args := []string{"exec", m.pod.Name, "-n", m.pod.Namespace, "--",
+	args := []string{
+		"exec", m.pod.Name, "-n", m.pod.Namespace, "--",
 		"curl", "-ks", "-w", "\n%{http_code}",
 		"--cert", m.certPath,
 		"--key", m.keyPath,
