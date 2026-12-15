@@ -3,13 +3,19 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     agentic.networking.x-k8s.io/bundle-version: v0.0.0-dev
+  labels:
+    gateway.networking.k8s.io/policy: Direct
   name: xaccesspolicies.agentic.networking.x-k8s.io
 spec:
   group: agentic.networking.x-k8s.io
   names:
+    categories:
+    - gateway-api
     kind: XAccessPolicy
     listKind: XAccessPolicyList
     plural: xaccesspolicies
+    shortNames:
+    - xaccesspolicy
     singular: xaccesspolicy
   scope: Namespaced
   versions:
@@ -1770,7 +1776,11 @@ spec:
     storage: false
     subresources:
       status: {}
-  - name: v1alpha2
+  - additionalPrinterColumns:
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha2
     schema:
       openAPIV3Schema:
         description: XAccessPolicy is the Schema for the accesspolicies API.
