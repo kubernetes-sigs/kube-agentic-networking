@@ -17,21 +17,19 @@ limitations under the License.
 package conformance
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
-	"encoding/pem"
+	"context"
 	"fmt"
-	"net/url"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/gateway-api/conformance/utils/kubernetes"
 	confsuite "sigs.k8s.io/gateway-api/conformance/utils/suite"
+
+	conftls "sigs.k8s.io/kube-agentic-networking/conformance/utils/tls"
 )
 
 const (
@@ -47,6 +45,10 @@ const (
 // Gateway server certificate and the conformance-tester client certificate.
 // It needs nothing from the implementation under test: no certificate
 // signer, no PodCertificateRequest or ClusterTrustBundle feature gates.
+//
+// All three objects are created or updated on every run. make conformance
+// keeps base resources between runs, and skipping objects that already exist
+// would leave Secrets signed by an earlier run's CA next to this run's CA.
 func PrepareTLSResources(t *testing.T, s *confsuite.ConformanceTestSuite, namespace string) {
 	// The Gateway validates client certificates against this ConfigMap's ca.crt.
 	caConfigMap, ca, caKey := kubernetes.MustCreateCACertConfigMap(t, namespace, "gateway-client-ca")
@@ -59,40 +61,30 @@ func PrepareTLSResources(t *testing.T, s *confsuite.ConformanceTestSuite, namesp
 		fmt.Sprintf("conformance-primary.%s.svc.cluster.local", namespace),
 	}, ca, caKey)
 
-	testerSecret := mustCreateSPIFFEClientCertSecret(t, namespace, testerCertSecretName, testerSPIFFEID, []byte(caConfigMap.Data["ca.crt"]), ca, caKey)
+	testerSecret := conftls.MustCreateSPIFFEClientCertSecret(t, namespace, testerCertSecretName, testerSPIFFEID, []byte(caConfigMap.Data["ca.crt"]), ca, caKey)
 
-	s.Applier.MustApplyObjectsWithCleanup(t, s.Client, s.TimeoutConfig, []client.Object{caConfigMap, serverSecret, testerSecret}, s.Cleanup)
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: caConfigMap.Name}}
+	mustCreateOrUpdate(t, s, cm, func() { cm.Data = caConfigMap.Data })
+	for _, want := range []*corev1.Secret{serverSecret, testerSecret} {
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: want.Name}}
+		mustCreateOrUpdate(t, s, secret, func() { secret.Type, secret.Data = want.Type, want.Data })
+	}
 }
 
-// mustCreateSPIFFEClientCertSecret returns a TLS Secret holding a client
-// certificate whose URI SAN is spiffeID, signed by ca. The Secret also holds
-// caPEM, the CA certificate, as ca.crt.
-func mustCreateSPIFFEClientCertSecret(t *testing.T, namespace, name, spiffeID string, caPEM []byte, ca *x509.Certificate, caKey *rsa.PrivateKey) *corev1.Secret {
-	id, err := url.Parse(spiffeID)
-	require.NoError(t, err, "invalid SPIFFE ID")
+// mustCreateOrUpdate creates obj, or updates it if it already exists, after
+// mutate sets the wanted state. If the suite cleans up, obj is deleted when
+// the test ends.
+func mustCreateOrUpdate(t *testing.T, s *confsuite.ConformanceTestSuite, obj client.Object, mutate func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), s.TimeoutConfig.CreateTimeout)
+	defer cancel()
+	_, err := controllerutil.CreateOrUpdate(ctx, s.Client, obj, func() error { mutate(); return nil })
+	require.NoErrorf(t, err, "error creating or updating %s/%s", obj.GetNamespace(), obj.GetName())
 
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	require.NoError(t, err, "failed to generate client key")
-
-	now := time.Now()
-	// A nil SerialNumber makes CreateCertificate pick a random one.
-	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
-		NotBefore:             now,
-		NotAfter:              now.Add(24 * time.Hour),
-		URIs:                  []*url.URL{id},
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-		BasicConstraintsValid: true,
-	}, ca, &key.PublicKey, caKey)
-	require.NoError(t, err, "failed to create client certificate")
-
-	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
-		Type:       corev1.SecretTypeTLS,
-		Data: map[string][]byte{
-			corev1.TLSCertKey:              pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-			corev1.TLSPrivateKeyKey:        pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}),
-			corev1.ServiceAccountRootCAKey: caPEM,
-		},
+	if s.Cleanup {
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), s.TimeoutConfig.DeleteTimeout)
+			defer cancel()
+			require.NoErrorf(t, client.IgnoreNotFound(s.Client.Delete(ctx, obj)), "error deleting %s/%s", obj.GetNamespace(), obj.GetName())
+		})
 	}
 }

@@ -14,12 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package conformance
+package tls
 
 import (
-	"crypto/tls"
+	cryptotls "crypto/tls"
 	"crypto/x509"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -27,10 +28,12 @@ import (
 )
 
 func TestSPIFFEClientCertSecret(t *testing.T) {
-	caConfigMap, ca, caKey := kubernetes.MustCreateCACertConfigMap(t, "ns", "ca")
-	secret := mustCreateSPIFFEClientCertSecret(t, "ns", "tester", testerSPIFFEID, []byte(caConfigMap.Data["ca.crt"]), ca, caKey)
+	const spiffeID = "spiffe://cluster.local/ns/agentic-conformance-infra/sa/conformance-tester-sa"
 
-	pair, err := tls.X509KeyPair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
+	caConfigMap, ca, caKey := kubernetes.MustCreateCACertConfigMap(t, "ns", "ca")
+	secret := MustCreateSPIFFEClientCertSecret(t, "ns", "tester", spiffeID, []byte(caConfigMap.Data["ca.crt"]), ca, caKey)
+
+	pair, err := cryptotls.X509KeyPair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
 	require.NoError(t, err, "certificate and key must match")
 	cert, err := x509.ParseCertificate(pair.Certificate[0])
 	require.NoError(t, err)
@@ -41,5 +44,9 @@ func TestSPIFFEClientCertSecret(t *testing.T) {
 	require.NoError(t, err, "certificate must chain to the CA as a client certificate")
 
 	require.Len(t, cert.URIs, 1)
-	require.Equal(t, testerSPIFFEID, cert.URIs[0].String())
+	require.Equal(t, spiffeID, cert.URIs[0].String())
+
+	// Clusters are reused between runs (make conformance keeps base
+	// resources), so the certificate must outlive a single run by far.
+	require.Greater(t, time.Until(cert.NotAfter), 364*24*time.Hour, "certificate must be valid for a year")
 }
