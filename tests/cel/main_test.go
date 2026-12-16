@@ -25,6 +25,7 @@ import (
 
 	"sigs.k8s.io/kube-agentic-networking/api/v0alpha0"
 	"sigs.k8s.io/kube-agentic-networking/api/v1alpha1"
+	"sigs.k8s.io/kube-agentic-networking/api/v1alpha2"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -46,6 +47,7 @@ func TestMain(m *testing.M) {
 
 	utilruntime.Must(v0alpha0.Install(scheme))
 	utilruntime.Must(v1alpha1.Install(scheme))
+	utilruntime.Must(v1alpha2.Install(scheme))
 
 	// Add core APIs in case we refer secrets, services and configmaps
 	utilruntime.Must(corev1.AddToScheme(scheme))
