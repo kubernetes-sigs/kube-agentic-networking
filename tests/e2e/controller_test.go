@@ -209,7 +209,7 @@ func TestControllerE2E(t *testing.T) {
 	t.Run("Case 5: Patch Gateway policy to allow get-sum", func(t *testing.T) {
 		// Modifying Gateway Policy: Allowing 'get-sum' to align with Backend policy.
 		patchGW := `[{"op": "replace", "path": "/spec/rules/0/authorization/mcp/methods", "value": [{"name": "tools/call", "params": ["get-sum"]}]}]`
-		runKubectl(t, "patch", "xaccesspolicy", "e2e-gateway-level-policy", "-n", namespace, "--type=json", "-p", patchGW)
+		runKubectl(t, "patch", "--api-version=agentic.networking.x-k8s.io/v1alpha1", "xaccesspolicy", "e2e-gateway-level-policy", "-n", namespace, "--type=json", "-p", patchGW)
 
 		mcp.assertToolCall(t, "get-sum", `{"a":2,"b":3}`,
 			mcpResponse{
@@ -232,7 +232,7 @@ func TestControllerE2E(t *testing.T) {
 
 	t.Run("Case 6: CEL policy (allows only get-sum)", func(t *testing.T) {
 		// Clean up previous policies first to avoid interference
-		runKubectl(t, "delete", "xaccesspolicy", "e2e-gateway-level-policy", "-n", namespace, "--ignore-not-found")
+		runKubectl(t, "delete", "--api-version=agentic.networking.x-k8s.io/v1alpha1", "xaccesspolicy", "e2e-gateway-level-policy", "-n", namespace, "--ignore-not-found")
 		deleteFromNamespace(t, "testdata/backend-policy.yaml", namespace)
 
 		applyToNamespace(t, "testdata/cel-policy.yaml", namespace)
@@ -401,7 +401,7 @@ func TestControllerE2E(t *testing.T) {
 
 			// 1. Success Path: Patch to valid expression
 			validPatch := `[{"op": "replace", "path": "/spec/rules/0/authorization/cel/expression", "value": "` + tc.validExpr + `"}]`
-			runKubectl(t, "patch", "xaccesspolicy", "e2e-cel-policy", "-n", namespace, "--type=json", "-p", validPatch)
+			runKubectl(t, "patch", "--api-version=agentic.networking.x-k8s.io/v1alpha1", "xaccesspolicy", "e2e-cel-policy", "-n", namespace, "--type=json", "-p", validPatch)
 
 			mcp.assertToolCall(t, "get-sum", `{"a":2,"b":3}`,
 				mcpResponse{
@@ -423,7 +423,7 @@ func TestControllerE2E(t *testing.T) {
 
 			// 2. Failure Path: Patch to invalid expression
 			failPatch := `[{"op": "replace", "path": "/spec/rules/0/authorization/cel/expression", "value": "` + tc.failExpression + `"}]`
-			runKubectl(t, "patch", "xaccesspolicy", "e2e-cel-policy", "-n", namespace, "--type=json", "-p", failPatch)
+			runKubectl(t, "patch", "--api-version=agentic.networking.x-k8s.io/v1alpha1", "xaccesspolicy", "e2e-cel-policy", "-n", namespace, "--type=json", "-p", failPatch)
 
 			mcp.assertToolCall(t, "get-sum", `{"a":2,"b":3}`,
 				mcpResponse{
