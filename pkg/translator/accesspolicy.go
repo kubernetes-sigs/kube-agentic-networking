@@ -194,7 +194,7 @@ func (t *Translator) mergeAllowPoliciesToRBAC(policies []*agenticv1alpha2.XAcces
 	}
 
 	// Rules existed but all were skipped: deny-all. A nil Rules means allow-all in Envoy.
-	if hadRules && rbacConfig.Rules == nil {
+	if hadRules && rbacConfig.GetRules() == nil {
 		rbacConfig.Rules = &rbacconfigv3.RBAC{Action: rbacconfigv3.RBAC_ALLOW, Policies: map[string]*rbacconfigv3.Policy{}}
 	}
 	return rbacConfig
@@ -325,7 +325,7 @@ func (t *Translator) translateAccessPolicyToRBAC(accessPolicy *agenticv1alpha2.X
 
 	// Rules were declared but none could be translated: deny-all. A nil Rules means allow-all in Envoy
 	// (and, for ExternalAuth, would skip the ext_authz call entirely).
-	if rbacConfig.Rules == nil {
+	if rbacConfig.GetRules() == nil {
 		rbacConfig.Rules = &rbacconfigv3.RBAC{Action: rbacconfigv3.RBAC_ALLOW, Policies: map[string]*rbacconfigv3.Policy{}}
 	}
 	return rbacConfig
