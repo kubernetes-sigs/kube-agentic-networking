@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -35,10 +36,10 @@ import (
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	agenticv0alpha0 "sigs.k8s.io/kube-agentic-networking/api/v0alpha0"
-	agenticv1alpha1 "sigs.k8s.io/kube-agentic-networking/api/v1alpha1"
-	agenticinformersv1alpha1 "sigs.k8s.io/kube-agentic-networking/k8s/client/informers/externalversions/api/v1alpha1"
+	agenticv1alpha2 "sigs.k8s.io/kube-agentic-networking/api/v1alpha2"
+	agenticinformersv1alpha2 "sigs.k8s.io/kube-agentic-networking/k8s/client/informers/externalversions/api/v1alpha2"
 	"sigs.k8s.io/kube-agentic-networking/pkg/constants"
-	helpersv1alpha1 "sigs.k8s.io/kube-agentic-networking/pkg/helpers"
+	helpersv1alpha2 "sigs.k8s.io/kube-agentic-networking/pkg/helpers"
 	"sigs.k8s.io/kube-agentic-networking/pkg/translator"
 )
 
@@ -48,7 +49,7 @@ const AccessPolicyTargetRefIndex = "targetRef"
 // accessPolicyTargetRefIndexFunc indexes AccessPolicies by each XBackend targetRef (namespace/name).
 // Used by the informer cache to support O(1) lookup of policies targeting a given backend.
 func accessPolicyTargetRefIndexFunc(obj interface{}) ([]string, error) {
-	policy, ok := obj.(*agenticv1alpha1.XAccessPolicy)
+	policy, ok := obj.(*agenticv1alpha2.XAccessPolicy)
 	if !ok {
 		return nil, nil
 	}
@@ -62,7 +63,7 @@ func accessPolicyTargetRefIndexFunc(obj interface{}) ([]string, error) {
 	return keys, nil
 }
 
-func (c *Controller) setupAccessPolicyEventHandlers(accessPolicyInformer agenticinformersv1alpha1.XAccessPolicyInformer) error {
+func (c *Controller) setupAccessPolicyEventHandlers(accessPolicyInformer agenticinformersv1alpha2.XAccessPolicyInformer) error {
 	_, err := accessPolicyInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    c.onAccessPolicyAdd,
 		UpdateFunc: c.onAccessPolicyUpdate,
@@ -72,54 +73,42 @@ func (c *Controller) setupAccessPolicyEventHandlers(accessPolicyInformer agentic
 }
 
 func (c *Controller) onAccessPolicyAdd(obj interface{}) {
-	policy := obj.(*agenticv1alpha1.XAccessPolicy)
+	policy := obj.(*agenticv1alpha2.XAccessPolicy)
 	klog.V(4).InfoS("Adding AccessPolicy", "accesspolicy", klog.KObj(policy))
 
-	// Initial check for policy limit per target.
-	if !c.isPolicyUnderTargetLimit(context.Background(), policy) {
-		return
+	if c.evaluateAccessPolicy(context.Background(), policy) {
+		c.enqueueGatewaysForAccessPolicy(policy)
 	}
-
-	// Validate CEL expressions.
-	if !c.validateCELSpec(context.Background(), policy) {
-		return
-	}
-
-	c.enqueueGatewaysForAccessPolicy(policy)
 }
 
 func (c *Controller) onAccessPolicyUpdate(old, newObj interface{}) {
-	oldPolicy := old.(*agenticv1alpha1.XAccessPolicy)
-	newPolicy := newObj.(*agenticv1alpha1.XAccessPolicy)
+	oldPolicy := old.(*agenticv1alpha2.XAccessPolicy)
+	newPolicy := newObj.(*agenticv1alpha2.XAccessPolicy)
 
 	if hasAccessPolicyChanged(oldPolicy, newPolicy) {
 		klog.V(4).InfoS("Updating AccessPolicy", "accesspolicy", klog.KObj(oldPolicy))
 
-		// If targets changed, we must re-evaluate the limit as it's equivalent to an 'Add' for the new target.
-		if !reflect.DeepEqual(oldPolicy.Spec.TargetRefs, newPolicy.Spec.TargetRefs) {
-			if !c.isPolicyUnderTargetLimit(context.Background(), newPolicy) {
-				return
-			}
-		}
+		// Always re-evaluate, so a fixed policy becomes accepted again.
+		c.evaluateAccessPolicy(context.Background(), newPolicy)
 
-		// Validate CEL expressions.
-		if !c.validateCELSpec(context.Background(), newPolicy) {
-			return
+		// If the policy was enforced before, its Gateways must be rebuilt even
+		// when it is now rejected or no longer targets them.
+		if helpersv1alpha2.IsXAccessPolicyAccepted(oldPolicy) {
+			c.enqueueGatewaysForAccessPolicy(oldPolicy)
 		}
-
 		c.enqueueGatewaysForAccessPolicy(newPolicy)
 	}
 }
 
 func (c *Controller) onAccessPolicyDelete(obj interface{}) {
-	policy, ok := obj.(*agenticv1alpha1.XAccessPolicy)
+	policy, ok := obj.(*agenticv1alpha2.XAccessPolicy)
 	if !ok {
 		tombstone, ok := obj.(cache.DeletedFinalStateUnknown)
 		if !ok {
 			runtime.HandleError(fmt.Errorf("couldn't get object from tombstone %#v", obj))
 			return
 		}
-		policy, ok = tombstone.Obj.(*agenticv1alpha1.XAccessPolicy)
+		policy, ok = tombstone.Obj.(*agenticv1alpha2.XAccessPolicy)
 		if !ok {
 			runtime.HandleError(fmt.Errorf("tombstone contained object that is not a AccessPolicy %#v", obj))
 			return
@@ -136,8 +125,8 @@ func (c *Controller) onAccessPolicyDelete(obj interface{}) {
 // enqueueGatewaysForAccessPolicy enqueues all Gateways that are affected by the given AccessPolicy.
 // It also enqueues the targeted XBackend for finalizer reconciliation.
 // When an AccessPolicy targets a Gateway, that Gateway is enqueued so its finalizer can be re-evaluated on AccessPolicy delete (avoids deadlock).
-func (c *Controller) enqueueGatewaysForAccessPolicy(policy *agenticv1alpha1.XAccessPolicy) {
-	isAccepted := helpersv1alpha1.IsXAccessPolicyAccepted(policy)
+func (c *Controller) enqueueGatewaysForAccessPolicy(policy *agenticv1alpha2.XAccessPolicy) {
+	isAccepted := helpersv1alpha2.IsXAccessPolicyAccepted(policy)
 	isDeleting := policy.DeletionTimestamp != nil
 	shouldEnqueueGW := isAccepted || isDeleting
 
@@ -190,37 +179,57 @@ func isGatewayTargetRef(targetRef gwapiv1.LocalPolicyTargetReferenceWithSectionN
 	return targetRef.Group == gwapiv1.GroupName && targetRef.Kind == "Gateway"
 }
 
-func hasAccessPolicyChanged(oldPolicy, newPolicy *agenticv1alpha1.XAccessPolicy) bool {
+func hasAccessPolicyChanged(oldPolicy, newPolicy *agenticv1alpha2.XAccessPolicy) bool {
 	specChanged := newPolicy.Generation != oldPolicy.Generation || !reflect.DeepEqual(newPolicy.Annotations, oldPolicy.Annotations)
 	deletionTimestampChanged := newPolicy.DeletionTimestamp != oldPolicy.DeletionTimestamp
-	acceptanceChanged := helpersv1alpha1.IsXAccessPolicyAccepted(newPolicy) != helpersv1alpha1.IsXAccessPolicyAccepted(oldPolicy)
+	acceptanceChanged := helpersv1alpha2.IsXAccessPolicyAccepted(newPolicy) != helpersv1alpha2.IsXAccessPolicyAccepted(oldPolicy)
 
 	return specChanged || deletionTimestampChanged || acceptanceChanged
 }
 
 // isMoreSenior returns true if p1 is "more senior" (established earlier) than p2.
 // Seniority is determined by CreationTimestamp, with Name as a deterministic tie-breaker.
-func isMoreSenior(p1, p2 *agenticv1alpha1.XAccessPolicy) bool {
+func isMoreSenior(p1, p2 *agenticv1alpha2.XAccessPolicy) bool {
 	if !p1.CreationTimestamp.Equal(&p2.CreationTimestamp) {
 		return p1.CreationTimestamp.Before(&p2.CreationTimestamp)
 	}
 	return p1.Name < p2.Name
 }
 
-// isPolicyUnderTargetLimit determines if the policy is within the maximum allowed policies per target.
-// It returns true if accepted for ALL targets, false otherwise.
-// It also updates the policy status accordingly.
-func (c *Controller) isPolicyUnderTargetLimit(ctx context.Context, policy *agenticv1alpha1.XAccessPolicy) bool {
+// evaluateAccessPolicy checks target limits and rule validity together and
+// writes the final Accepted status once for all targets.
+// It returns true if the policy is accepted.
+func (c *Controller) evaluateAccessPolicy(ctx context.Context, policy *agenticv1alpha2.XAccessPolicy) bool {
+	reason, message, err := c.checkTargetLimits(policy)
+	if err != nil {
+		runtime.HandleError(err)
+		return false
+	}
+	if reason == agenticv1alpha2.PolicyReasonAccepted {
+		reason, message = checkRules(policy)
+	}
+	accepted := reason == agenticv1alpha2.PolicyReasonAccepted
+
+	for _, targetRef := range policy.Spec.TargetRefs {
+		if err := c.updateAccessPolicyStatus(ctx, policy, targetRef, accepted, reason, message); err != nil {
+			runtime.HandleError(fmt.Errorf("failed to update AccessPolicy status: %w", err))
+		}
+	}
+
+	return accepted
+}
+
+// checkTargetLimits reports whether the policy is within the per-target limits.
+func (c *Controller) checkTargetLimits(policy *agenticv1alpha2.XAccessPolicy) (gwapiv1.PolicyConditionReason, string, error) {
 	// TODO: Index AccessPolicies by their target refs for more efficient lookups.
 	// https://github.com/kubernetes-sigs/kube-agentic-networking/issues/168
 	allPolicies, err := c.agentic.accessPolicyLister.XAccessPolicies(policy.Namespace).List(labels.Everything())
 	if err != nil {
-		runtime.HandleError(fmt.Errorf("failed to list AccessPolicies: %w", err))
-		return false
+		return "", "", fmt.Errorf("failed to list AccessPolicies: %w", err)
 	}
 
 	// 1. Group all policies by their target resource.
-	targetToPolicies := make(map[string][]*agenticv1alpha1.XAccessPolicy)
+	targetToPolicies := make(map[string][]*agenticv1alpha2.XAccessPolicy)
 	for _, p := range allPolicies {
 		for _, ref := range p.Spec.TargetRefs {
 			id := getTargetID(ref)
@@ -243,13 +252,13 @@ func (c *Controller) isPolicyUnderTargetLimit(ctx context.Context, policy *agent
 			break
 		}
 
-		if policy.Spec.Action == agenticv1alpha1.ActionTypeExternalAuth {
+		if policy.Spec.Action == agenticv1alpha2.ActionTypeExternalAuth {
 			hasSeniorExtAuth := false
 			for _, p := range policies {
 				if p.Name == policy.Name {
 					continue
 				}
-				if p.Spec.Action == agenticv1alpha1.ActionTypeExternalAuth && isMoreSenior(p, policy) {
+				if p.Spec.Action == agenticv1alpha2.ActionTypeExternalAuth && isMoreSenior(p, policy) {
 					hasSeniorExtAuth = true
 					break
 				}
@@ -263,27 +272,15 @@ func (c *Controller) isPolicyUnderTargetLimit(ctx context.Context, policy *agent
 		}
 	}
 
-	// 3. Update status for all targets based on the overall result.
-	for _, targetRef := range policy.Spec.TargetRefs {
-		reason := agenticv1alpha1.PolicyReasonAccepted
-		message := "AccessPolicy accepted for target"
-
-		if !shouldAccept {
-			reason = agenticv1alpha1.PolicyLimitPerTargetExceeded
-			message = failureMessage
-		}
-
-		if err := c.updateAccessPolicyStatus(ctx, policy, targetRef, shouldAccept, reason, message); err != nil {
-			runtime.HandleError(fmt.Errorf("failed to update AccessPolicy status: %w", err))
-		}
+	if !shouldAccept {
+		return agenticv1alpha2.PolicyReasonLimitPerTargetExceeded, failureMessage, nil
 	}
-
-	return shouldAccept
+	return agenticv1alpha2.PolicyReasonAccepted, "AccessPolicy accepted for target", nil
 }
 
 // seniorPoliciesAtLimit returns true if the number of policies with higher seniority
 // targeting the same resource has already reached the configured maximum limit.
-func (c *Controller) seniorPoliciesAtLimit(policy *agenticv1alpha1.XAccessPolicy, allPoliciesForTarget []*agenticv1alpha1.XAccessPolicy) bool {
+func (c *Controller) seniorPoliciesAtLimit(policy *agenticv1alpha2.XAccessPolicy, allPoliciesForTarget []*agenticv1alpha2.XAccessPolicy) bool {
 	if len(allPoliciesForTarget) <= constants.MaxAccessPoliciesPerTarget {
 		return false
 	}
@@ -308,13 +305,24 @@ func getTargetID(ref gwapiv1.LocalPolicyTargetReferenceWithSectionName) string {
 	return fmt.Sprintf("%s/%s/%s", ref.Group, ref.Kind, ref.Name)
 }
 
-func (c *Controller) updateAccessPolicyStatus(ctx context.Context, policy *agenticv1alpha1.XAccessPolicy, targetRef gwapiv1.LocalPolicyTargetReferenceWithSectionName, accepted bool, reason gwapiv1.PolicyConditionReason, message string) error {
+func (c *Controller) updateAccessPolicyStatus(ctx context.Context, policy *agenticv1alpha2.XAccessPolicy, targetRef gwapiv1.LocalPolicyTargetReferenceWithSectionName, accepted bool, reason gwapiv1.PolicyConditionReason, message string) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		fresh, err := c.agentic.accessPolicyLister.XAccessPolicies(policy.Namespace).Get(policy.Name)
+		fresh, err := c.agentic.client.AgenticV1alpha2().XAccessPolicies(policy.Namespace).Get(ctx, policy.Name, metav1.GetOptions{})
 		if err != nil {
 			return err
 		}
 		policyCopy := fresh.DeepCopy()
+
+		// Drop our conditions for targets the policy no longer references, so a
+		// stale Accepted=False cannot keep the policy rejected.
+		policyCopy.Status.Ancestors = slices.DeleteFunc(policyCopy.Status.Ancestors, func(a gwapiv1.PolicyAncestorStatus) bool {
+			if a.ControllerName != gwapiv1.GatewayController(constants.ControllerName) {
+				return false
+			}
+			return !slices.ContainsFunc(fresh.Spec.TargetRefs, func(ref gwapiv1.LocalPolicyTargetReferenceWithSectionName) bool {
+				return ref.Name == a.AncestorRef.Name && ref.Group == ptr.Deref(a.AncestorRef.Group, "") && ref.Kind == ptr.Deref(a.AncestorRef.Kind, "")
+			})
+		})
 
 		status := metav1.ConditionTrue
 		if !accepted {
@@ -322,7 +330,7 @@ func (c *Controller) updateAccessPolicyStatus(ctx context.Context, policy *agent
 		}
 
 		newCondition := metav1.Condition{
-			Type:               string(agenticv1alpha1.PolicyConditionAccepted),
+			Type:               string(agenticv1alpha2.PolicyConditionAccepted),
 			Status:             status,
 			Reason:             string(reason),
 			Message:            message,
@@ -358,36 +366,23 @@ func (c *Controller) updateAccessPolicyStatus(ctx context.Context, policy *agent
 			return nil
 		}
 
-		_, err = c.agentic.client.AgenticV1alpha1().XAccessPolicies(policy.Namespace).UpdateStatus(ctx, policyCopy, metav1.UpdateOptions{})
+		_, err = c.agentic.client.AgenticV1alpha2().XAccessPolicies(policy.Namespace).UpdateStatus(ctx, policyCopy, metav1.UpdateOptions{})
 		return err
 	})
 }
 
-// validateCELSpec validates that all CEL expressions in the policy are syntactically valid.
-// It returns true if all expressions are valid, false otherwise.
-// It also updates the policy status accordingly.
-func (c *Controller) validateCELSpec(ctx context.Context, policy *agenticv1alpha1.XAccessPolicy) bool {
-	if policy.Spec.Rules == nil {
-		return true
-	}
-
+// checkRules validates that every rule is translatable without widening access
+// (see translator.ValidateRule) and that all CEL expressions compile.
+func checkRules(policy *agenticv1alpha2.XAccessPolicy) (gwapiv1.PolicyConditionReason, string) {
 	for _, rule := range policy.Spec.Rules {
-		if rule.Authorization != nil && rule.Authorization.Type == agenticv1alpha1.AuthorizationRuleTypeCEL && rule.Authorization.CEL != nil {
+		if err := translator.ValidateRule(rule); err != nil {
+			return gwapiv1.PolicyReasonInvalid, fmt.Sprintf("rule %q: %v", rule.Name, err)
+		}
+		if rule.Authorization != nil && rule.Authorization.Type == agenticv1alpha2.AuthorizationRuleTypeCEL && rule.Authorization.CEL != nil {
 			if _, err := translator.CompileCelExpression(rule.Authorization.CEL.Expression); err != nil {
-				msg := fmt.Sprintf("Failed to compile CEL expression %q: %v", rule.Authorization.CEL.Expression, err)
-				c.rejectPolicyForAllTargets(ctx, policy, msg)
-				return false
+				return agenticv1alpha2.PolicyReasonInvalidCEL, fmt.Sprintf("Failed to compile CEL expression %q: %v", rule.Authorization.CEL.Expression, err)
 			}
 		}
 	}
-
-	return true
-}
-
-func (c *Controller) rejectPolicyForAllTargets(ctx context.Context, policy *agenticv1alpha1.XAccessPolicy, message string) {
-	for _, targetRef := range policy.Spec.TargetRefs {
-		if err := c.updateAccessPolicyStatus(ctx, policy, targetRef, false, agenticv1alpha1.PolicyReasonInvalidCEL, message); err != nil {
-			runtime.HandleError(fmt.Errorf("failed to update AccessPolicy status: %w", err))
-		}
-	}
+	return agenticv1alpha2.PolicyReasonAccepted, "AccessPolicy accepted for target"
 }

@@ -104,6 +104,7 @@ func execMCPCurl(ctx context.Context, t *testing.T, gatewayIP, namespace, podNam
 		"-H", "Content-Type: application/json",
 		"-H", "Accept: application/json, text/event-stream",
 		"-H", "mcp-protocol-version: 2025-11-25",
+		"-H", "Mcp-Method: initialize",
 		"--data-raw", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl-client","version":"1.0.0"}}}`,
 		fmt.Sprintf("https://%s:443/mcp", host))
 }
@@ -153,6 +154,8 @@ func (m *mcpTestSession) checkToolCall(ctx context.Context, t *testing.T, toolNa
 		"-H", "Content-Type: application/json",
 		"-H", "Accept: application/json, text/event-stream",
 		"-H", "mcp-protocol-version: 2025-11-25",
+		"-H", "Mcp-Method: tools/call",
+		"-H", fmt.Sprintf("Mcp-Name: %s", toolName),
 		"-H", fmt.Sprintf("mcp-session-id: %s", m.sessionID),
 		"--data-raw", data,
 		fmt.Sprintf("https://%s:443/mcp", m.gatewayIP))
@@ -264,49 +267,6 @@ func runKubectlOutput(ctx context.Context, t *testing.T, args ...string) (string
 		return stdout.String(), fmt.Errorf("kubectl %v failed: %w\nStderr: %s", args, err, stderr.String())
 	}
 	return strings.TrimSpace(stdout.String()), nil
-}
-
-// checkSessionClose sends a DELETE request to close the session and returns HTTP status code.
-func (m *mcpTestSession) checkSessionClose(ctx context.Context, t *testing.T) (int, error) {
-	out, err := runKubectlOutput(ctx, t, "exec", m.podName, "-n", m.namespace, "--",
-		"curl", "-ks", "-o", "/dev/null", "-w", "%{http_code}",
-		"--cert", agentCertPath,
-		"--key", agentKeyPath,
-		"--cacert", agentCAPath,
-		"-X", "DELETE",
-		"-H", fmt.Sprintf("mcp-session-id: %s", m.sessionID),
-		fmt.Sprintf("https://%s:443/mcp", m.gatewayIP))
-	if err != nil {
-		return 0, fmt.Errorf("failed to close session: %w", err)
-	}
-	code, err := strconv.Atoi(strings.TrimSpace(out))
-	if err != nil {
-		return 0, fmt.Errorf("failed to parse status code: %w", err)
-	}
-	return code, nil
-}
-
-// checkToolsList sends a tools/list request and returns HTTP status code.
-func (m *mcpTestSession) checkToolsList(ctx context.Context, t *testing.T) (int, error) {
-	out, err := runKubectlOutput(ctx, t, "exec", m.podName, "-n", m.namespace, "--",
-		"curl", "-ks", "-o", "/dev/null", "-w", "%{http_code}",
-		"--cert", agentCertPath,
-		"--key", agentKeyPath,
-		"--cacert", agentCAPath,
-		"-H", "Content-Type: application/json",
-		"-H", "Accept: application/json, text/event-stream",
-		"-H", "mcp-protocol-version: 2025-11-25",
-		"-H", fmt.Sprintf("mcp-session-id: %s", m.sessionID),
-		"--data-raw", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
-		fmt.Sprintf("https://%s:443/mcp", m.gatewayIP))
-	if err != nil {
-		return 0, fmt.Errorf("failed to list tools: %w", err)
-	}
-	code, err := strconv.Atoi(strings.TrimSpace(out))
-	if err != nil {
-		return 0, fmt.Errorf("failed to parse status code: %w", err)
-	}
-	return code, nil
 }
 
 // getTesterPodName finds the pod name of the tester deployment.

@@ -186,9 +186,9 @@ type AuthorizationSourceServiceAccount struct {
 
 // +kubebuilder:validation:XValidation:message="cel must be specified when type is set to 'CEL'",rule="self.type == 'CEL' ? has(self.cel) : true"
 // +kubebuilder:validation:XValidation:message="cel must not be specified when type is set to 'Inline'",rule="self.type == 'Inline' ? !has(self.cel) : true"
-// +kubebuilder:validation:XValidation:message="Inline authorization must specify at least one matcher (methods, paths, headers, hosts, or ports)",rule="self.type == 'Inline' ? (has(self.methods) || has(self.paths) || has(self.headers) || has(self.hosts) || has(self.ports)) : true"
 // +kubebuilder:validation:XValidation:message="methods, paths, headers, hosts and ports must not be specified when type is set to 'CEL'",rule="self.type == 'CEL' ? (!has(self.methods) && !has(self.paths) && !has(self.headers) && !has(self.hosts) && !has(self.ports)) : true"
 // AuthorizationRule defines the specific authorization criteria that requests must meet.
+// +kubebuilder:validation:XValidation:message="at least one of methods, paths, headers, hosts or ports must be specified when type is 'Inline'",rule="self.type != 'Inline' || (has(self.methods) && size(self.methods) > 0) || (has(self.paths) && size(self.paths) > 0) || (has(self.headers) && size(self.headers) > 0) || (has(self.hosts) && size(self.hosts) > 0) || (has(self.ports) && size(self.ports) > 0)"
 type AuthorizationRule struct {
 	// Type identifies which authorization rule field is set.
 	// +unionDiscriminator
@@ -317,7 +317,7 @@ type AccessPolicyStatus struct {
 // +genclient
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:unservedversion
+// +kubebuilder:storageversion
 
 // XAccessPolicy is the Schema for the accesspolicies API.
 type XAccessPolicy struct {

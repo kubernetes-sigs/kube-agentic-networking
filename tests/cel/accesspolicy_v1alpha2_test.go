@@ -27,17 +27,17 @@ import (
 
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"sigs.k8s.io/kube-agentic-networking/api/v1alpha1"
+	"sigs.k8s.io/kube-agentic-networking/api/v1alpha2"
 )
 
-func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
+func TestValidateXAccessPolicyV1Alpha2(t *testing.T) {
 	ctx := context.Background()
-	basePolicy := v1alpha1.XAccessPolicy{
+	basePolicy := v1alpha2.XAccessPolicy{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "foo-v1alpha1",
 			Namespace: metav1.NamespaceDefault,
 		},
-		Spec: v1alpha1.AccessPolicySpec{
+		Spec: v1alpha2.AccessPolicySpec{
 			TargetRefs: []gwapiv1.LocalPolicyTargetReferenceWithSectionName{
 				{
 					LocalPolicyTargetReference: gwapiv1.LocalPolicyTargetReference{
@@ -47,13 +47,13 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 					},
 				},
 			},
-			Action: v1alpha1.ActionTypeAllow,
-			Rules: []v1alpha1.AccessRule{
+			Action: v1alpha2.ActionTypeAllow,
+			Rules: []v1alpha2.AccessRule{
 				{
 					Name: "rule-1",
-					Source: v1alpha1.AccessRuleSource{
-						Type: v1alpha1.AuthorizationSourceTypeServiceAccount,
-						ServiceAccount: &v1alpha1.AuthorizationSourceServiceAccount{
+					Source: &v1alpha2.AccessRuleSource{
+						Type: v1alpha2.AuthorizationSourceTypeServiceAccount,
+						ServiceAccount: &v1alpha2.AuthorizationSourceServiceAccount{
 							Name: "sa-1",
 						},
 					},
@@ -64,17 +64,35 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 
 	testCases := []struct {
 		desc       string
-		mutate     func(p *v1alpha1.XAccessPolicy)
+		mutate     func(p *v1alpha2.XAccessPolicy)
 		wantErrors []string
 	}{
 		{
 			desc: "valid policy with Allow action",
-			mutate: func(_ *v1alpha1.XAccessPolicy) {
+			mutate: func(_ *v1alpha2.XAccessPolicy) {
+			},
+		},
+		{
+			desc: "Inline rule without any matcher is rejected",
+			mutate: func(p *v1alpha2.XAccessPolicy) {
+				p.Spec.Rules[0].Authorization = &v1alpha2.AuthorizationRule{
+					Type: v1alpha2.AuthorizationRuleTypeInline,
+				}
+			},
+			wantErrors: []string{"at least one of methods, paths, headers, hosts or ports must be specified"},
+		},
+		{
+			desc: "Inline rule with a single method matcher is accepted",
+			mutate: func(p *v1alpha2.XAccessPolicy) {
+				p.Spec.Rules[0].Authorization = &v1alpha2.AuthorizationRule{
+					Type:    v1alpha2.AuthorizationRuleTypeInline,
+					Methods: []gwapiv1.HTTPMethod{"GET"},
+				}
 			},
 		},
 		{
 			desc: "heterogeneous target kinds",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
+			mutate: func(p *v1alpha2.XAccessPolicy) {
 				p.Spec.TargetRefs = append(p.Spec.TargetRefs, gwapiv1.LocalPolicyTargetReferenceWithSectionName{
 					LocalPolicyTargetReference: gwapiv1.LocalPolicyTargetReference{
 						Group: "agentic.networking.x-k8s.io",
@@ -83,12 +101,12 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 					},
 				})
 			},
-			wantErrors: []string{"All targetRefs must have the same Kind"},
+			wantErrors: []string{"All targetRefs must have the same Group and Kind"},
 		},
 		{
 			desc: "valid policy with ExternalAuth action",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
-				p.Spec.Action = v1alpha1.ActionTypeExternalAuth
+			mutate: func(p *v1alpha2.XAccessPolicy) {
+				p.Spec.Action = v1alpha2.ActionTypeExternalAuth
 				p.Spec.ExternalAuth = &gwapiv1.HTTPExternalAuthFilter{
 					ExternalAuthProtocol: gwapiv1.HTTPRouteExternalAuthGRPCProtocol,
 					BackendRef: gwapiv1.BackendObjectReference{
@@ -101,19 +119,19 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 		},
 		{
 			desc: "missing externalAuth when Action is ExternalAuth",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
-				p.Spec.Action = v1alpha1.ActionTypeExternalAuth
+			mutate: func(p *v1alpha2.XAccessPolicy) {
+				p.Spec.Action = v1alpha2.ActionTypeExternalAuth
 			},
 			wantErrors: []string{"externalAuth must be specified when action is set to 'ExternalAuth'"},
 		},
 		{
 			desc: "duplicate rule names",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
-				p.Spec.Rules = append(p.Spec.Rules, v1alpha1.AccessRule{
+			mutate: func(p *v1alpha2.XAccessPolicy) {
+				p.Spec.Rules = append(p.Spec.Rules, v1alpha2.AccessRule{
 					Name: "rule-1",
-					Source: v1alpha1.AccessRuleSource{
-						Type: v1alpha1.AuthorizationSourceTypeServiceAccount,
-						ServiceAccount: &v1alpha1.AuthorizationSourceServiceAccount{
+					Source: &v1alpha2.AccessRuleSource{
+						Type: v1alpha2.AuthorizationSourceTypeServiceAccount,
+						ServiceAccount: &v1alpha2.AuthorizationSourceServiceAccount{
 							Name: "sa-2",
 						},
 					},
@@ -123,35 +141,35 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 		},
 		{
 			desc: "invalid SPIFFE ID pattern",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
-				spiffe := v1alpha1.AuthorizationSourceSPIFFE("not-a-spiffe-id")
-				p.Spec.Rules[0].Source = v1alpha1.AccessRuleSource{
-					Type:   v1alpha1.AuthorizationSourceTypeSPIFFE,
+			mutate: func(p *v1alpha2.XAccessPolicy) {
+				spiffe := v1alpha2.AuthorizationSourceSPIFFE("not-a-spiffe-id")
+				p.Spec.Rules[0].Source = &v1alpha2.AccessRuleSource{
+					Type:   v1alpha2.AuthorizationSourceTypeSPIFFE,
 					SPIFFE: &spiffe,
 				}
 			},
-			wantErrors: []string{"spec.rules[0].source.spiffe in body should match '^spiffe://[a-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$'"},
+			wantErrors: []string{"spec.rules[0].source.spiffe in body should match '^spiffe://[a-z0-9._-]{1,255}(?:/[A-Za-z0-9._-]+)+$'"},
 		},
 		{
 			desc: "valid SPIFFE ID",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
-				spiffe := v1alpha1.AuthorizationSourceSPIFFE("spiffe://trust.domain/workload")
-				p.Spec.Rules[0].Source = v1alpha1.AccessRuleSource{
-					Type:   v1alpha1.AuthorizationSourceTypeSPIFFE,
+			mutate: func(p *v1alpha2.XAccessPolicy) {
+				spiffe := v1alpha2.AuthorizationSourceSPIFFE("spiffe://trust.domain/workload")
+				p.Spec.Rules[0].Source = &v1alpha2.AccessRuleSource{
+					Type:   v1alpha2.AuthorizationSourceTypeSPIFFE,
 					SPIFFE: &spiffe,
 				}
 			},
 		},
 		{
 			desc: "rule name too long",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
+			mutate: func(p *v1alpha2.XAccessPolicy) {
 				p.Spec.Rules[0].Name = strings.Repeat("a", 64)
 			},
 			wantErrors: []string{"may not be more than 63 bytes"},
 		},
 		{
 			desc: "too many targets",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
+			mutate: func(p *v1alpha2.XAccessPolicy) {
 				for i := 0; i < 10; i++ {
 					p.Spec.TargetRefs = append(p.Spec.TargetRefs, gwapiv1.LocalPolicyTargetReferenceWithSectionName{
 						LocalPolicyTargetReference: gwapiv1.LocalPolicyTargetReference{
@@ -166,13 +184,13 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 		},
 		{
 			desc: "too many rules",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
+			mutate: func(p *v1alpha2.XAccessPolicy) {
 				for i := 0; i < 10; i++ {
-					p.Spec.Rules = append(p.Spec.Rules, v1alpha1.AccessRule{
+					p.Spec.Rules = append(p.Spec.Rules, v1alpha2.AccessRule{
 						Name: fmt.Sprintf("rule-%d", i+2),
-						Source: v1alpha1.AccessRuleSource{
-							Type: v1alpha1.AuthorizationSourceTypeServiceAccount,
-							ServiceAccount: &v1alpha1.AuthorizationSourceServiceAccount{
+						Source: &v1alpha2.AccessRuleSource{
+							Type: v1alpha2.AuthorizationSourceTypeServiceAccount,
+							ServiceAccount: &v1alpha2.AuthorizationSourceServiceAccount{
 								Name: "sa-1",
 							},
 						},
@@ -182,48 +200,11 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 			wantErrors: []string{"must have at most 10 items"},
 		},
 		{
-			desc: "valid MCP method attributes with Inline type",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
-				p.Spec.Rules[0].Authorization = &v1alpha1.AuthorizationRule{
-					Type: v1alpha1.AuthorizationRuleTypeInline,
-					MCP: v1alpha1.MCPAttributes{
-						Methods: []v1alpha1.MCPMethod{
-							{
-								Name: "tools/call",
-								Params: []v1alpha1.MCPMethodParam{
-									"param1",
-								},
-							},
-						},
-					},
-				}
-			},
-		},
-		{
-			desc: "invalid MCP method with params on prompts/list",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
-				p.Spec.Rules[0].Authorization = &v1alpha1.AuthorizationRule{
-					Type: v1alpha1.AuthorizationRuleTypeInline,
-					MCP: v1alpha1.MCPAttributes{
-						Methods: []v1alpha1.MCPMethod{
-							{
-								Name: "prompts/list",
-								Params: []v1alpha1.MCPMethodParam{
-									"param1",
-								},
-							},
-						},
-					},
-				}
-			},
-			wantErrors: []string{"Params can only be specified for get, call, subscribe, unsubscribe, or read methods"},
-		},
-		{
 			desc: "valid CEL authorization",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
-				p.Spec.Rules[0].Authorization = &v1alpha1.AuthorizationRule{
-					Type: v1alpha1.AuthorizationRuleTypeCEL,
-					CEL: &v1alpha1.AccessPolicyCELRule{
+			mutate: func(p *v1alpha2.XAccessPolicy) {
+				p.Spec.Rules[0].Authorization = &v1alpha2.AuthorizationRule{
+					Type: v1alpha2.AuthorizationRuleTypeCEL,
+					CEL: &v1alpha2.AccessPolicyCELRule{
 						Expression: "request.mcp.tool_name.startsWith('verify_')",
 					},
 				}
@@ -231,19 +212,19 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 		},
 		{
 			desc: "missing cel field for CEL type",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
-				p.Spec.Rules[0].Authorization = &v1alpha1.AuthorizationRule{
-					Type: v1alpha1.AuthorizationRuleTypeCEL,
+			mutate: func(p *v1alpha2.XAccessPolicy) {
+				p.Spec.Rules[0].Authorization = &v1alpha2.AuthorizationRule{
+					Type: v1alpha2.AuthorizationRuleTypeCEL,
 				}
 			},
 			wantErrors: []string{"cel must be specified when type is set to 'CEL'"},
 		},
 		{
 			desc: "cel specified for Inline type",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
-				p.Spec.Rules[0].Authorization = &v1alpha1.AuthorizationRule{
-					Type: v1alpha1.AuthorizationRuleTypeInline,
-					CEL: &v1alpha1.AccessPolicyCELRule{
+			mutate: func(p *v1alpha2.XAccessPolicy) {
+				p.Spec.Rules[0].Authorization = &v1alpha2.AuthorizationRule{
+					Type: v1alpha2.AuthorizationRuleTypeInline,
+					CEL: &v1alpha2.AccessPolicyCELRule{
 						Expression: "true",
 					},
 				}
@@ -252,7 +233,7 @@ func TestValidateXAccessPolicyV1Alpha1(t *testing.T) {
 		},
 		{
 			desc: "valid policy with empty rules",
-			mutate: func(p *v1alpha1.XAccessPolicy) {
+			mutate: func(p *v1alpha2.XAccessPolicy) {
 				p.Spec.Rules = nil
 			},
 		},

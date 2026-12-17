@@ -31,9 +31,9 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	agenticv0alpha0 "sigs.k8s.io/kube-agentic-networking/api/v0alpha0"
-	agenticv1alpha1 "sigs.k8s.io/kube-agentic-networking/api/v1alpha1"
+	agenticv1alpha2 "sigs.k8s.io/kube-agentic-networking/api/v1alpha2"
 	"sigs.k8s.io/kube-agentic-networking/pkg/constants"
-	helpersv1alpha1 "sigs.k8s.io/kube-agentic-networking/pkg/helpers"
+	helpersv1alpha2 "sigs.k8s.io/kube-agentic-networking/pkg/helpers"
 )
 
 // buildGatewayLevelRBACFilters finds all AccessPolicies targeting the Gateway and translates them into HTTP filters.
@@ -44,15 +44,15 @@ func (t *Translator) buildGatewayLevelRBACFilters(gateway *gatewayv1.Gateway) ([
 	}
 
 	var filters []*hcm.HttpFilter
-	var extAuthPolicy *agenticv1alpha1.XAccessPolicy
-	var allowPolicies []*agenticv1alpha1.XAccessPolicy
+	var extAuthPolicy *agenticv1alpha2.XAccessPolicy
+	var allowPolicies []*agenticv1alpha2.XAccessPolicy
 
 	for _, policy := range gwPolicies {
-		if policy.Spec.Action == agenticv1alpha1.ActionTypeExternalAuth {
+		if policy.Spec.Action == agenticv1alpha2.ActionTypeExternalAuth {
 			if extAuthPolicy == nil {
 				extAuthPolicy = policy
 			}
-		} else if policy.Spec.Action == agenticv1alpha1.ActionTypeAllow {
+		} else if policy.Spec.Action == agenticv1alpha2.ActionTypeAllow {
 			allowPolicies = append(allowPolicies, policy)
 		}
 	}
@@ -127,15 +127,15 @@ func (t *Translator) buildBackendLevelRBACOverrides(backend *agenticv0alpha0.XBa
 		return nil, err
 	}
 
-	var extAuthPolicy *agenticv1alpha1.XAccessPolicy
-	var allowPolicies []*agenticv1alpha1.XAccessPolicy
+	var extAuthPolicy *agenticv1alpha2.XAccessPolicy
+	var allowPolicies []*agenticv1alpha2.XAccessPolicy
 
 	for _, policy := range backendPolicies {
-		if policy.Spec.Action == agenticv1alpha1.ActionTypeExternalAuth {
+		if policy.Spec.Action == agenticv1alpha2.ActionTypeExternalAuth {
 			if extAuthPolicy == nil {
 				extAuthPolicy = policy
 			}
-		} else if policy.Spec.Action == agenticv1alpha1.ActionTypeAllow {
+		} else if policy.Spec.Action == agenticv1alpha2.ActionTypeAllow {
 			allowPolicies = append(allowPolicies, policy)
 		}
 	}
@@ -171,15 +171,17 @@ func (t *Translator) buildBackendLevelRBACOverrides(backend *agenticv0alpha0.XBa
 
 // buildRBACConfigWithCommonPolicies generates an RBAC config for an AccessPolicy.
 // It includes the common policies needed for MCP session management to avoid blocking basic operations.
-func (t *Translator) buildRBACConfigWithCommonPolicies(accessPolicy *agenticv1alpha1.XAccessPolicy) *rbacv3.RBAC {
+func (t *Translator) buildRBACConfigWithCommonPolicies(accessPolicy *agenticv1alpha2.XAccessPolicy) *rbacv3.RBAC {
 	return t.translateAccessPolicyToRBAC(accessPolicy)
 }
 
-func (t *Translator) mergeAllowPoliciesToRBAC(policies []*agenticv1alpha1.XAccessPolicy) *rbacv3.RBAC {
+func (t *Translator) mergeAllowPoliciesToRBAC(policies []*agenticv1alpha2.XAccessPolicy) *rbacv3.RBAC {
 	rbacConfig := &rbacv3.RBAC{}
+	hadRules := false
 
 	for _, policy := range policies {
 		for _, rule := range policy.Spec.Rules {
+			hadRules = true
 			policyName := fmt.Sprintf("%s-%s", policy.Name, rule.Name)
 			rbacPolicy := t.translateAccessRuleToRBACPolicy(policy.Namespace, rule)
 			if rbacPolicy == nil {
@@ -191,6 +193,10 @@ func (t *Translator) mergeAllowPoliciesToRBAC(policies []*agenticv1alpha1.XAcces
 		}
 	}
 
+	// Rules existed but all were skipped: deny-all. A nil Rules means allow-all in Envoy.
+	if hadRules && rbacConfig.GetRules() == nil {
+		rbacConfig.Rules = &rbacconfigv3.RBAC{Action: rbacconfigv3.RBAC_ALLOW, Policies: map[string]*rbacconfigv3.Policy{}}
+	}
 	return rbacConfig
 }
 
@@ -198,17 +204,17 @@ func (t *Translator) mergeAllowPoliciesToRBAC(policies []*agenticv1alpha1.XAcces
 // It returns only accepted policies.
 // TODO: Indexing AccessPolicies by their target refs for more efficient lookups.
 // https://github.com/kubernetes-sigs/kube-agentic-networking/issues/168
-func (t *Translator) findAccessPoliciesForTarget(group, kind, namespace, name string) ([]*agenticv1alpha1.XAccessPolicy, error) {
+func (t *Translator) findAccessPoliciesForTarget(group, kind, namespace, name string) ([]*agenticv1alpha2.XAccessPolicy, error) {
 	// List all AccessPolicies in the target's namespace.
 	allAccessPolicies, err := t.accessPolicyLister.XAccessPolicies(namespace).List(labels.Everything())
 	if err != nil {
 		return nil, fmt.Errorf("failed to list AccessPolicies in namespace %s: %w", namespace, err)
 	}
 
-	var policies []*agenticv1alpha1.XAccessPolicy
+	var policies []*agenticv1alpha2.XAccessPolicy
 	for _, accessPolicy := range allAccessPolicies {
 		// Only consider policies that have been accepted by the controller.
-		if !helpersv1alpha1.IsXAccessPolicyAccepted(accessPolicy) {
+		if !helpersv1alpha2.IsXAccessPolicyAccepted(accessPolicy) {
 			continue
 		}
 
@@ -223,7 +229,7 @@ func (t *Translator) findAccessPoliciesForTarget(group, kind, namespace, name st
 	// Sort policies by action first (ExternalAuth before Allow), then creation timestamp (oldest first). Break ties by name for deterministic output.
 	sort.Slice(policies, func(i, j int) bool {
 		if policies[i].Spec.Action != policies[j].Spec.Action {
-			return policies[i].Spec.Action == agenticv1alpha1.ActionTypeExternalAuth
+			return policies[i].Spec.Action == agenticv1alpha2.ActionTypeExternalAuth
 		}
 		if policies[i].CreationTimestamp.Time.Equal(policies[j].CreationTimestamp.Time) {
 			return policies[i].Name < policies[j].Name
@@ -240,11 +246,11 @@ func convertSAtoSPIFFEID(trustDomain, namespace, saName string) string {
 	return fmt.Sprintf(constants.SpiffeIDFormat, trustDomain, namespace, saName)
 }
 
-func (t *Translator) translateAccessPolicyToRBAC(accessPolicy *agenticv1alpha1.XAccessPolicy) *rbacv3.RBAC {
+func (t *Translator) translateAccessPolicyToRBAC(accessPolicy *agenticv1alpha2.XAccessPolicy) *rbacv3.RBAC {
 	rbacConfig := &rbacv3.RBAC{}
 
 	if len(accessPolicy.Spec.Rules) == 0 {
-		if accessPolicy.Spec.Action == agenticv1alpha1.ActionTypeExternalAuth && accessPolicy.Spec.ExternalAuth != nil {
+		if accessPolicy.Spec.Action == agenticv1alpha2.ActionTypeExternalAuth && accessPolicy.Spec.ExternalAuth != nil {
 			hash, err := externalAuthUniqueID(accessPolicy.Spec.ExternalAuth)
 			if err != nil {
 				klog.Errorf("Failed to generate unique ID for externalAuth config in AccessPolicy %s/%s: %v", accessPolicy.Namespace, accessPolicy.Name, err)
@@ -284,7 +290,7 @@ func (t *Translator) translateAccessPolicyToRBAC(accessPolicy *agenticv1alpha1.X
 		// - ExternalAuth: RBAC_DENY shadow rules write dynamic metadata used as a gate to fire the ext_authz call.
 		// - Allow: RBAC_ALLOW shadow rules mirror enforcement so shadow stats expose which rule matched for tracing.
 		// Handle ExternalAuth at policy level
-		if accessPolicy.Spec.Action == agenticv1alpha1.ActionTypeExternalAuth && accessPolicy.Spec.ExternalAuth != nil {
+		if accessPolicy.Spec.Action == agenticv1alpha2.ActionTypeExternalAuth && accessPolicy.Spec.ExternalAuth != nil {
 			hash, err := externalAuthUniqueID(accessPolicy.Spec.ExternalAuth)
 			if err != nil {
 				klog.Errorf("Failed to generate unique ID for externalAuth config in AccessPolicy %s/%s: %v", accessPolicy.Namespace, accessPolicy.Name, err)
@@ -317,10 +323,15 @@ func (t *Translator) translateAccessPolicyToRBAC(accessPolicy *agenticv1alpha1.X
 		}
 	}
 
+	// Rules were declared but none could be translated: deny-all. A nil Rules means allow-all in Envoy
+	// (and, for ExternalAuth, would skip the ext_authz call entirely).
+	if rbacConfig.GetRules() == nil {
+		rbacConfig.Rules = &rbacconfigv3.RBAC{Action: rbacconfigv3.RBAC_ALLOW, Policies: map[string]*rbacconfigv3.Policy{}}
+	}
 	return rbacConfig
 }
 
-func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rule agenticv1alpha1.AccessRule) *rbacconfigv3.Policy {
+func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rule agenticv1alpha2.AccessRule) *rbacconfigv3.Policy {
 	source := t.ruleSourceToPrincipalName(policyNamespace, rule.Source)
 
 	var principalIDs []*rbacconfigv3.Principal
@@ -343,34 +354,23 @@ func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rul
 		Principals: principalIDs,
 	}
 
+	// Fail closed: never translate a malformed authorization block into allow-any.
+	if err := ValidateRule(rule); err != nil {
+		klog.Errorf("Skipping rule %q: %v", rule.Name, err)
+		return nil
+	}
+
 	var authPerms []*rbacconfigv3.Permission
 	if rule.Authorization != nil {
 		switch rule.Authorization.Type {
-		case agenticv1alpha1.AuthorizationRuleTypeInline:
+		case agenticv1alpha2.AuthorizationRuleTypeInline:
 			httpPerm := translateInlineAttributesToRBACPermission(rule.Authorization)
-			hasHTTP := httpPerm != nil
-			hasMCP := len(rule.Authorization.MCP.Methods) > 0 || rule.Authorization.MCP.MCPBaseProtocolMethodsOption == agenticv1alpha1.MCPBaseProtocolMethodsOptionMatch
-
-			switch {
-			case hasHTTP && !hasMCP:
-				authPerms = []*rbacconfigv3.Permission{httpPerm}
-			case !hasHTTP && hasMCP:
-				authPerms = t.translateMCPToRBACPermissions(&rule.Authorization.MCP)
-			case hasHTTP && hasMCP:
-				mcpPerms := t.translateMCPToRBACPermissions(&rule.Authorization.MCP)
-				for _, mp := range mcpPerms {
-					authPerms = append(authPerms, &rbacconfigv3.Permission{
-						Rule: &rbacconfigv3.Permission_AndRules{
-							AndRules: &rbacconfigv3.Permission_Set{
-								Rules: []*rbacconfigv3.Permission{httpPerm, mp},
-							},
-						},
-					})
-				}
-			default:
-				authPerms = []*rbacconfigv3.Permission{buildAnyPermission()}
+			if httpPerm == nil {
+				klog.Errorf("Skipping rule %q: inline authorization produced no permission", rule.Name)
+				return nil
 			}
-		case agenticv1alpha1.AuthorizationRuleTypeCEL:
+			authPerms = []*rbacconfigv3.Permission{httpPerm}
+		case agenticv1alpha2.AuthorizationRuleTypeCEL:
 			if rule.Authorization.CEL != nil {
 				ast, err := CompileCelExpression(rule.Authorization.CEL.Expression)
 				if err != nil {
@@ -384,6 +384,10 @@ func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rul
 	}
 
 	if len(authPerms) == 0 {
+		if rule.Authorization != nil {
+			klog.Errorf("Skipping rule %q: authorization produced no permissions", rule.Name)
+			return nil
+		}
 		rbacPolicy.Permissions = []*rbacconfigv3.Permission{buildAnyPermission()}
 	} else {
 		rbacPolicy.Permissions = authPerms
@@ -392,7 +396,7 @@ func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rul
 	return rbacPolicy
 }
 
-func translateInlineAttributesToRBACPermission(auth *agenticv1alpha1.AuthorizationRule) *rbacconfigv3.Permission {
+func translateInlineAttributesToRBACPermission(auth *agenticv1alpha2.AuthorizationRule) *rbacconfigv3.Permission {
 	if auth == nil {
 		return nil
 	}
@@ -526,22 +530,22 @@ func translateInlineAttributesToRBACPermission(auth *agenticv1alpha1.Authorizati
 	}
 }
 
-func translateHTTPPathMatch(path agenticv1alpha1.HTTPPathMatch) *matcherv3.StringMatcher {
+func translateHTTPPathMatch(path gatewayv1.HTTPPathMatch) *matcherv3.StringMatcher {
 	val := ""
 	if path.Value != nil {
 		val = *path.Value
 	}
 	sm := &matcherv3.StringMatcher{}
-	matchType := agenticv1alpha1.PathMatchPathPrefix
+	matchType := gatewayv1.PathMatchPathPrefix
 	if path.Type != nil {
 		matchType = *path.Type
 	}
 	switch matchType {
-	case agenticv1alpha1.PathMatchExact:
+	case gatewayv1.PathMatchExact:
 		sm.MatchPattern = &matcherv3.StringMatcher_Exact{Exact: val}
-	case agenticv1alpha1.PathMatchPathPrefix:
+	case gatewayv1.PathMatchPathPrefix:
 		sm.MatchPattern = &matcherv3.StringMatcher_Prefix{Prefix: val}
-	case agenticv1alpha1.PathMatchRegularExpression:
+	case gatewayv1.PathMatchRegularExpression:
 		sm.MatchPattern = &matcherv3.StringMatcher_SafeRegex{
 			SafeRegex: &matcherv3.RegexMatcher{
 				EngineType: &matcherv3.RegexMatcher_GoogleRe2{GoogleRe2: &matcherv3.RegexMatcher_GoogleRE2{}},
@@ -554,16 +558,16 @@ func translateHTTPPathMatch(path agenticv1alpha1.HTTPPathMatch) *matcherv3.Strin
 	return sm
 }
 
-func translateHTTPHeaderMatch(header agenticv1alpha1.HTTPHeaderMatch) *routev3.HeaderMatcher {
+func translateHTTPHeaderMatch(header gatewayv1.HTTPHeaderMatch) *routev3.HeaderMatcher {
 	sm := &matcherv3.StringMatcher{}
-	matchType := agenticv1alpha1.HeaderMatchExact
+	matchType := gatewayv1.HeaderMatchExact
 	if header.Type != nil {
 		matchType = *header.Type
 	}
 	switch matchType {
-	case agenticv1alpha1.HeaderMatchExact:
+	case gatewayv1.HeaderMatchExact:
 		sm.MatchPattern = &matcherv3.StringMatcher_Exact{Exact: header.Value}
-	case agenticv1alpha1.HeaderMatchRegularExpression:
+	case gatewayv1.HeaderMatchRegularExpression:
 		sm.MatchPattern = &matcherv3.StringMatcher_SafeRegex{
 			SafeRegex: &matcherv3.RegexMatcher{
 				EngineType: &matcherv3.RegexMatcher_GoogleRe2{GoogleRe2: &matcherv3.RegexMatcher_GoogleRE2{}},
@@ -579,211 +583,17 @@ func translateHTTPHeaderMatch(header agenticv1alpha1.HTTPHeaderMatch) *routev3.H
 	}
 }
 
-func (t *Translator) translateMCPToRBACPermissions(mcp *agenticv1alpha1.MCPAttributes) []*rbacconfigv3.Permission {
-	if mcp == nil {
-		return []*rbacconfigv3.Permission{buildAnyPermission()}
-	}
-
-	var permissions []*rbacconfigv3.Permission
-	for _, method := range mcp.Methods {
-		permissions = append(permissions, translateMCPMethodToRBACPermission(method))
-	}
-
-	if mcp.MCPBaseProtocolMethodsOption == agenticv1alpha1.MCPBaseProtocolMethodsOptionMatch {
-		permissions = append(permissions, buildBaseProtocolMethodsRules()...)
-	}
-
-	if len(permissions) == 0 {
-		// If both methods and base protocol methods are empty/skipped, we fall back to allowing anything
-		// to maintain backward compatibility for policies that don't specify methods.
-		// TODO: Re-evaluate this default if strict explicit allow is required when `mcp` is present but empty.
-		return []*rbacconfigv3.Permission{buildAnyPermission()}
-	}
-
-	return permissions
-}
-
-func buildBaseProtocolMethodsRules() []*rbacconfigv3.Permission {
-	var rules []*rbacconfigv3.Permission
-
-	// 1. MCP Base Methods metadata matchers (one permission per method)
-	methods := []string{"initialize", "tools/list", "ping"}
-	prefixes := []string{"completion/", "logging/", "notifications/"}
-
-	for _, m := range methods {
-		rules = append(rules, &rbacconfigv3.Permission{
-			Rule: &rbacconfigv3.Permission_SourcedMetadata{
-				SourcedMetadata: &rbacconfigv3.SourcedMetadata{
-					MetadataMatcher: &matcherv3.MetadataMatcher{
-						Filter: constants.MCPProxyFilterName,
-						Path:   []*matcherv3.MetadataMatcher_PathSegment{{Segment: &matcherv3.MetadataMatcher_PathSegment_Key{Key: "method"}}},
-						Value: &matcherv3.ValueMatcher{
-							MatchPattern: &matcherv3.ValueMatcher_StringMatch{
-								StringMatch: &matcherv3.StringMatcher{
-									MatchPattern: &matcherv3.StringMatcher_Exact{Exact: m},
-								},
-							},
-						},
-					},
-				},
-			},
-		})
-	}
-
-	for _, p := range prefixes {
-		rules = append(rules, &rbacconfigv3.Permission{
-			Rule: &rbacconfigv3.Permission_SourcedMetadata{
-				SourcedMetadata: &rbacconfigv3.SourcedMetadata{
-					MetadataMatcher: &matcherv3.MetadataMatcher{
-						Filter: constants.MCPProxyFilterName,
-						Path:   []*matcherv3.MetadataMatcher_PathSegment{{Segment: &matcherv3.MetadataMatcher_PathSegment_Key{Key: "method"}}},
-						Value: &matcherv3.ValueMatcher{
-							MatchPattern: &matcherv3.ValueMatcher_StringMatch{
-								StringMatch: &matcherv3.StringMatcher{
-									MatchPattern: &matcherv3.StringMatcher_Prefix{Prefix: p},
-								},
-							},
-						},
-					},
-				},
-			},
-		})
-	}
-
-	// 2. HTTP GET permission (for SSE stream connection)
-	rules = append(rules, &rbacconfigv3.Permission{
-		Rule: &rbacconfigv3.Permission_Header{
-			Header: &routev3.HeaderMatcher{
-				Name: ":method",
-				HeaderMatchSpecifier: &routev3.HeaderMatcher_StringMatch{
-					StringMatch: &matcherv3.StringMatcher{
-						MatchPattern: &matcherv3.StringMatcher_Exact{Exact: "GET"},
-					},
-				},
-			},
-		},
-	})
-
-	// 3. HTTP DELETE permission with session-id header presence (for session close)
-	rules = append(rules, &rbacconfigv3.Permission{
-		Rule: &rbacconfigv3.Permission_AndRules{
-			AndRules: &rbacconfigv3.Permission_Set{
-				Rules: []*rbacconfigv3.Permission{
-					{
-						Rule: &rbacconfigv3.Permission_Header{
-							Header: &routev3.HeaderMatcher{
-								Name: ":method",
-								HeaderMatchSpecifier: &routev3.HeaderMatcher_StringMatch{
-									StringMatch: &matcherv3.StringMatcher{
-										MatchPattern: &matcherv3.StringMatcher_Exact{Exact: "DELETE"},
-									},
-								},
-							},
-						},
-					},
-					{
-						Rule: &rbacconfigv3.Permission_Header{
-							Header: &routev3.HeaderMatcher{
-								Name:                 constants.MCPSessionIDHeader,
-								HeaderMatchSpecifier: &routev3.HeaderMatcher_PresentMatch{PresentMatch: true},
-							},
-						},
-					},
-				},
-			},
-		},
-	})
-
-	return rules
-}
-
-func translateMCPMethodToRBACPermission(method agenticv1alpha1.MCPMethod) *rbacconfigv3.Permission {
-	// Match method name
-	methodMatcher := &rbacconfigv3.Permission{
-		Rule: &rbacconfigv3.Permission_SourcedMetadata{
-			SourcedMetadata: &rbacconfigv3.SourcedMetadata{
-				MetadataMatcher: &matcherv3.MetadataMatcher{
-					Filter: constants.MCPProxyFilterName,
-					Path:   []*matcherv3.MetadataMatcher_PathSegment{{Segment: &matcherv3.MetadataMatcher_PathSegment_Key{Key: "method"}}},
-					Value:  buildMCPMethodStringMatcher(string(method.Name)),
-				},
-			},
-		},
-	}
-
-	if len(method.Params) == 0 {
-		return methodMatcher
-	}
-
-	// Match params (assuming they are values for "name")
-	var paramMatchers []*matcherv3.ValueMatcher
-	for _, param := range method.Params {
-		paramMatchers = append(paramMatchers, &matcherv3.ValueMatcher{
-			MatchPattern: &matcherv3.ValueMatcher_StringMatch{
-				StringMatch: &matcherv3.StringMatcher{
-					MatchPattern: &matcherv3.StringMatcher_Exact{Exact: string(param)},
-				},
-			},
-		})
-	}
-
-	var paramsMatcher *matcherv3.ValueMatcher
-	if len(paramMatchers) == 1 {
-		paramsMatcher = paramMatchers[0]
-	} else {
-		paramsMatcher = &matcherv3.ValueMatcher{
-			MatchPattern: &matcherv3.ValueMatcher_OrMatch{OrMatch: &matcherv3.OrMatcher{ValueMatchers: paramMatchers}},
-		}
-	}
-
-	paramPermission := &rbacconfigv3.Permission{
-		Rule: &rbacconfigv3.Permission_SourcedMetadata{
-			SourcedMetadata: &rbacconfigv3.SourcedMetadata{
-				MetadataMatcher: &matcherv3.MetadataMatcher{
-					Filter: constants.MCPProxyFilterName,
-					Path:   []*matcherv3.MetadataMatcher_PathSegment{{Segment: &matcherv3.MetadataMatcher_PathSegment_Key{Key: "params"}}, {Segment: &matcherv3.MetadataMatcher_PathSegment_Key{Key: "name"}}},
-					Value:  paramsMatcher,
-				},
-			},
-		},
-	}
-
-	return &rbacconfigv3.Permission{
-		Rule: &rbacconfigv3.Permission_AndRules{
-			AndRules: &rbacconfigv3.Permission_Set{
-				Rules: []*rbacconfigv3.Permission{methodMatcher, paramPermission},
-			},
-		},
-	}
-}
-
-func buildMCPMethodStringMatcher(name string) *matcherv3.ValueMatcher {
-	if name == "tools" || name == "prompts" || name == "resources" {
-		return &matcherv3.ValueMatcher{
-			MatchPattern: &matcherv3.ValueMatcher_StringMatch{
-				StringMatch: &matcherv3.StringMatcher{
-					MatchPattern: &matcherv3.StringMatcher_Prefix{Prefix: name + "/"},
-				},
-			},
-		}
-	}
-	return &matcherv3.ValueMatcher{
-		MatchPattern: &matcherv3.ValueMatcher_StringMatch{
-			StringMatch: &matcherv3.StringMatcher{
-				MatchPattern: &matcherv3.StringMatcher_Exact{Exact: name},
-			},
-		},
-	}
-}
-
 // ruleSourceToPrincipalName converts an AccessRule source into a SPIFFE ID string.
-func (t *Translator) ruleSourceToPrincipalName(policyNamespace string, source agenticv1alpha1.AccessRuleSource) string {
+func (t *Translator) ruleSourceToPrincipalName(policyNamespace string, source *agenticv1alpha2.AccessRuleSource) string {
+	if source == nil {
+		return "" // no source: caller treats "" as any principal
+	}
 	switch source.Type {
-	case agenticv1alpha1.AuthorizationSourceTypeSPIFFE:
+	case agenticv1alpha2.AuthorizationSourceTypeSPIFFE:
 		if source.SPIFFE != nil {
 			return string(*source.SPIFFE)
 		}
-	case agenticv1alpha1.AuthorizationSourceTypeServiceAccount:
+	case agenticv1alpha2.AuthorizationSourceTypeServiceAccount:
 		if source.ServiceAccount != nil {
 			ns := source.ServiceAccount.Namespace
 			if ns == "" {

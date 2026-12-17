@@ -28,7 +28,7 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	agenticv0alpha0 "sigs.k8s.io/kube-agentic-networking/api/v0alpha0"
-	agenticv1alpha1 "sigs.k8s.io/kube-agentic-networking/api/v1alpha1"
+	agenticv1alpha2 "sigs.k8s.io/kube-agentic-networking/api/v1alpha2"
 	agenticclient "sigs.k8s.io/kube-agentic-networking/k8s/client/clientset/versioned/fake"
 	agenticinformers "sigs.k8s.io/kube-agentic-networking/k8s/client/informers/externalversions"
 	"sigs.k8s.io/kube-agentic-networking/pkg/constants"
@@ -39,12 +39,12 @@ const (
 )
 
 var (
-	acceptedStatus = agenticv1alpha1.AccessPolicyStatus{
+	acceptedStatus = agenticv1alpha2.AccessPolicyStatus{
 		Ancestors: []gatewayv1.PolicyAncestorStatus{
 			{
 				Conditions: []metav1.Condition{
 					{
-						Type:   string(agenticv1alpha1.PolicyConditionAccepted),
+						Type:   string(agenticv1alpha2.PolicyConditionAccepted),
 						Status: metav1.ConditionTrue,
 					},
 				},
@@ -52,12 +52,12 @@ var (
 		},
 	}
 
-	rejectedStatus = agenticv1alpha1.AccessPolicyStatus{
+	rejectedStatus = agenticv1alpha2.AccessPolicyStatus{
 		Ancestors: []gatewayv1.PolicyAncestorStatus{
 			{
 				Conditions: []metav1.Condition{
 					{
-						Type:   string(agenticv1alpha1.PolicyConditionAccepted),
+						Type:   string(agenticv1alpha2.PolicyConditionAccepted),
 						Status: metav1.ConditionFalse,
 					},
 				},
@@ -134,9 +134,9 @@ func TestBuildGatewayLevelRBACFilters(t *testing.T) {
 		{
 			name: "one policy targeting multiple gateways",
 			policies: []runtime.Object{
-				&agenticv1alpha1.XAccessPolicy{
+				&agenticv1alpha2.XAccessPolicy{
 					ObjectMeta: metav1.ObjectMeta{Name: "multi-gw-policy", Namespace: ns},
-					Spec: agenticv1alpha1.AccessPolicySpec{
+					Spec: agenticv1alpha2.AccessPolicySpec{
 						TargetRefs: []gatewayv1.LocalPolicyTargetReferenceWithSectionName{
 							{
 								LocalPolicyTargetReference: gatewayv1.LocalPolicyTargetReference{
@@ -153,8 +153,8 @@ func TestBuildGatewayLevelRBACFilters(t *testing.T) {
 								},
 							},
 						},
-						Action: agenticv1alpha1.ActionTypeAllow,
-						Rules:  []agenticv1alpha1.AccessRule{{Name: "rule-name"}},
+						Action: agenticv1alpha2.ActionTypeAllow,
+						Rules:  []agenticv1alpha2.AccessRule{{Name: "rule-name", Source: &agenticv1alpha2.AccessRuleSource{Type: agenticv1alpha2.AuthorizationSourceTypeServiceAccount, ServiceAccount: &agenticv1alpha2.AuthorizationSourceServiceAccount{Name: "sa", Namespace: "ns"}}}},
 					},
 					Status: acceptedStatus,
 				},
@@ -166,13 +166,13 @@ func TestBuildGatewayLevelRBACFilters(t *testing.T) {
 			expectedRules: map[string]map[string]expectedRule{
 				gwName: {
 					"multi-gw-policy-rule-name": {
-						principal:           "",
+						principal:           "spiffe://" + testTrustDomain + "/ns/ns/sa/sa",
 						expectAnyPermission: true,
 					},
 				},
 				"other-gw": {
 					"multi-gw-policy-rule-name": {
-						principal:           "",
+						principal:           "spiffe://" + testTrustDomain + "/ns/ns/sa/sa",
 						expectAnyPermission: true,
 					},
 				},
@@ -184,13 +184,13 @@ func TestBuildGatewayLevelRBACFilters(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			agenticClient := agenticclient.NewSimpleClientset(tt.policies...)
 			agenticInformerFactory := agenticinformers.NewSharedInformerFactory(agenticClient, 0)
-			lister := agenticInformerFactory.Agentic().V1alpha1().XAccessPolicies().Lister()
+			lister := agenticInformerFactory.Agentic().V1alpha2().XAccessPolicies().Lister()
 
 			for _, p := range tt.policies {
-				_ = agenticInformerFactory.Agentic().V1alpha1().XAccessPolicies().Informer().GetIndexer().Add(p)
+				_ = agenticInformerFactory.Agentic().V1alpha2().XAccessPolicies().Informer().GetIndexer().Add(p)
 			}
 
-			tr := &Translator{accessPolicyLister: lister}
+			tr := &Translator{accessPolicyLister: lister, agenticIdentityTrustDomain: testTrustDomain}
 
 			for gwn, expectedNames := range tt.gatewaysToCheck {
 				gw := &gatewayv1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: gwn, Namespace: ns}}
@@ -306,9 +306,9 @@ func TestBuildBackendLevelRBACOverrides(t *testing.T) {
 		{
 			name: "one policy targeting multiple backends",
 			policies: []runtime.Object{
-				&agenticv1alpha1.XAccessPolicy{
+				&agenticv1alpha2.XAccessPolicy{
 					ObjectMeta: metav1.ObjectMeta{Name: "multi-be-policy", Namespace: ns},
-					Spec: agenticv1alpha1.AccessPolicySpec{
+					Spec: agenticv1alpha2.AccessPolicySpec{
 						TargetRefs: []gatewayv1.LocalPolicyTargetReferenceWithSectionName{
 							{
 								LocalPolicyTargetReference: gatewayv1.LocalPolicyTargetReference{
@@ -325,8 +325,8 @@ func TestBuildBackendLevelRBACOverrides(t *testing.T) {
 								},
 							},
 						},
-						Action: agenticv1alpha1.ActionTypeAllow,
-						Rules:  []agenticv1alpha1.AccessRule{{Name: "rule-name"}},
+						Action: agenticv1alpha2.ActionTypeAllow,
+						Rules:  []agenticv1alpha2.AccessRule{{Name: "rule-name", Source: &agenticv1alpha2.AccessRuleSource{Type: agenticv1alpha2.AuthorizationSourceTypeServiceAccount, ServiceAccount: &agenticv1alpha2.AuthorizationSourceServiceAccount{Name: "sa", Namespace: "ns"}}}},
 					},
 					Status: acceptedStatus,
 				},
@@ -338,13 +338,13 @@ func TestBuildBackendLevelRBACOverrides(t *testing.T) {
 			expectedRules: map[string]map[string]expectedRule{
 				beName: {
 					"multi-be-policy-rule-name": {
-						principal:           "",
+						principal:           "spiffe://" + testTrustDomain + "/ns/ns/sa/sa",
 						expectAnyPermission: true,
 					},
 				},
 				"other-backend": {
 					"multi-be-policy-rule-name": {
-						principal:           "",
+						principal:           "spiffe://" + testTrustDomain + "/ns/ns/sa/sa",
 						expectAnyPermission: true,
 					},
 				},
@@ -356,13 +356,13 @@ func TestBuildBackendLevelRBACOverrides(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			agenticClient := agenticclient.NewSimpleClientset(tt.policies...)
 			agenticInformerFactory := agenticinformers.NewSharedInformerFactory(agenticClient, 0)
-			lister := agenticInformerFactory.Agentic().V1alpha1().XAccessPolicies().Lister()
+			lister := agenticInformerFactory.Agentic().V1alpha2().XAccessPolicies().Lister()
 
 			for _, p := range tt.policies {
-				_ = agenticInformerFactory.Agentic().V1alpha1().XAccessPolicies().Informer().GetIndexer().Add(p)
+				_ = agenticInformerFactory.Agentic().V1alpha2().XAccessPolicies().Informer().GetIndexer().Add(p)
 			}
 
-			tr := &Translator{accessPolicyLister: lister}
+			tr := &Translator{accessPolicyLister: lister, agenticIdentityTrustDomain: testTrustDomain}
 
 			for ben, expectedFilterNames := range tt.backendsToCheck {
 				xbackend := &agenticv0alpha0.XBackend{ObjectMeta: metav1.ObjectMeta{Name: ben, Namespace: ns}}
@@ -396,117 +396,16 @@ func TestBuildBackendLevelRBACOverrides(t *testing.T) {
 	}
 }
 
-func TestBuildRBACConfigWithCommonPolicies(t *testing.T) {
-	tr := &Translator{}
-	policy := &agenticv1alpha1.XAccessPolicy{
-		Spec: agenticv1alpha1.AccessPolicySpec{
-			Rules: []agenticv1alpha1.AccessRule{
-				{
-					Name: "custom-rule",
-					Authorization: &agenticv1alpha1.AuthorizationRule{
-						Type: agenticv1alpha1.AuthorizationRuleTypeInline,
-						MCP: agenticv1alpha1.MCPAttributes{
-							MCPBaseProtocolMethodsOption: agenticv1alpha1.MCPBaseProtocolMethodsOptionMatch,
-						},
-					},
-				},
-			},
-		},
-	}
-
-	rbac := tr.buildRBACConfigWithCommonPolicies(policy)
-
-	rbacPolicy := rbac.GetRules().GetPolicies()["custom-rule"]
-	if rbacPolicy == nil {
-		t.Fatal("Expected policy 'custom-rule' not found")
-	}
-
-	permissions := rbacPolicy.GetPermissions()
-	if len(permissions) != 8 {
-		t.Fatalf("Expected 8 permissions, got %d", len(permissions))
-	}
-
-	// Verify MCP base methods (exact matches)
-	expectedExact := map[string]bool{
-		"initialize": false,
-		"tools/list": false,
-		"ping":       false,
-	}
-	for i := 0; i < 3; i++ {
-		mcpRule := permissions[i].GetSourcedMetadata()
-		if mcpRule == nil || mcpRule.GetMetadataMatcher() == nil {
-			t.Fatalf("Expected SourcedMetadata for rule %d, got %+v", i, permissions[i])
-		}
-		val := mcpRule.GetMetadataMatcher().GetValue().GetStringMatch().GetExact()
-		if _, ok := expectedExact[val]; ok {
-			expectedExact[val] = true
-		} else {
-			t.Errorf("Unexpected exact match value: %q", val)
-		}
-	}
-	for val, found := range expectedExact {
-		if !found {
-			t.Errorf("Expected exact match for %q not found", val)
-		}
-	}
-
-	// Verify MCP base methods (prefix matches)
-	expectedPrefix := map[string]bool{
-		"completion/":    false,
-		"logging/":       false,
-		"notifications/": false,
-	}
-	for i := 3; i < 6; i++ {
-		mcpRule := permissions[i].GetSourcedMetadata()
-		if mcpRule == nil || mcpRule.GetMetadataMatcher() == nil {
-			t.Fatalf("Expected SourcedMetadata for rule %d, got %+v", i, permissions[i])
-		}
-		val := mcpRule.GetMetadataMatcher().GetValue().GetStringMatch().GetPrefix()
-		if _, ok := expectedPrefix[val]; ok {
-			expectedPrefix[val] = true
-		} else {
-			t.Errorf("Unexpected prefix match value: %q", val)
-		}
-	}
-	for val, found := range expectedPrefix {
-		if !found {
-			t.Errorf("Expected prefix match for %q not found", val)
-		}
-	}
-
-	// Rule 6: HTTP GET
-	getRule := permissions[6].GetHeader()
-	if getRule == nil || getRule.GetName() != ":method" || getRule.GetStringMatch().GetExact() != "GET" {
-		t.Errorf("Expected HTTP GET header matcher, got %+v", permissions[6])
-	}
-
-	// Rule 7: HTTP DELETE with session-id header
-	deleteRule := permissions[7].GetAndRules()
-	if deleteRule == nil || len(deleteRule.GetRules()) != 2 {
-		t.Fatalf("Expected AndRules for HTTP DELETE, got %+v", permissions[7])
-	}
-	delMethodRule := deleteRule.GetRules()[0].GetHeader()
-	if delMethodRule == nil || delMethodRule.GetName() != ":method" || delMethodRule.GetStringMatch().GetExact() != "DELETE" {
-		t.Errorf("Expected HTTP DELETE method matcher, got %+v", deleteRule.GetRules()[0])
-	}
-	sessionHeaderRule := deleteRule.GetRules()[1].GetHeader()
-	if sessionHeaderRule == nil || sessionHeaderRule.GetName() != constants.MCPSessionIDHeader || !sessionHeaderRule.GetPresentMatch() {
-		t.Errorf("Expected session-id header presence matcher, got %+v", deleteRule.GetRules()[1])
-	}
-}
-
 func TestBuildRBACConfigWithoutCommonPolicies(t *testing.T) {
 	tr := &Translator{}
-	policy := &agenticv1alpha1.XAccessPolicy{
-		Spec: agenticv1alpha1.AccessPolicySpec{
-			Rules: []agenticv1alpha1.AccessRule{
+	policy := &agenticv1alpha2.XAccessPolicy{
+		Spec: agenticv1alpha2.AccessPolicySpec{
+			Rules: []agenticv1alpha2.AccessRule{
 				{
 					Name: "custom-rule",
-					Authorization: &agenticv1alpha1.AuthorizationRule{
-						Type: agenticv1alpha1.AuthorizationRuleTypeInline,
-						MCP:  agenticv1alpha1.MCPAttributes{
-							// Defaults to SKIP_BASE_PROTOCOL_METHODS
-						},
+					Authorization: &agenticv1alpha2.AuthorizationRule{
+						Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
+						Methods: []gatewayv1.HTTPMethod{gatewayv1.HTTPMethodGet},
 					},
 				},
 			},
@@ -529,8 +428,8 @@ func TestBuildRBACConfigWithoutCommonPolicies(t *testing.T) {
 	}
 
 	permissions := rbacPolicy.GetPermissions()
-	if len(permissions) != 1 || !permissions[0].GetAny() {
-		t.Errorf("Expected 'Any' permission for empty methods and skipped base methods")
+	if len(permissions) != 1 || permissions[0].GetAny() {
+		t.Errorf("Expected a single method permission, not Any")
 	}
 }
 
@@ -538,9 +437,9 @@ func TestFindAccessPoliciesForTarget(t *testing.T) {
 	ns := "test-ns"
 
 	policies := []runtime.Object{
-		&agenticv1alpha1.XAccessPolicy{
+		&agenticv1alpha2.XAccessPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "policy-accepted", Namespace: ns},
-			Spec: agenticv1alpha1.AccessPolicySpec{
+			Spec: agenticv1alpha2.AccessPolicySpec{
 				TargetRefs: []gatewayv1.LocalPolicyTargetReferenceWithSectionName{{
 					LocalPolicyTargetReference: gatewayv1.LocalPolicyTargetReference{
 						Group: gatewayv1.Group(agenticv0alpha0.GroupName),
@@ -551,9 +450,9 @@ func TestFindAccessPoliciesForTarget(t *testing.T) {
 			},
 			Status: acceptedStatus,
 		},
-		&agenticv1alpha1.XAccessPolicy{
+		&agenticv1alpha2.XAccessPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "policy-rejected", Namespace: ns},
-			Spec: agenticv1alpha1.AccessPolicySpec{
+			Spec: agenticv1alpha2.AccessPolicySpec{
 				TargetRefs: []gatewayv1.LocalPolicyTargetReferenceWithSectionName{{
 					LocalPolicyTargetReference: gatewayv1.LocalPolicyTargetReference{
 						Group: gatewayv1.Group(agenticv0alpha0.GroupName),
@@ -564,9 +463,9 @@ func TestFindAccessPoliciesForTarget(t *testing.T) {
 			},
 			Status: rejectedStatus,
 		},
-		&agenticv1alpha1.XAccessPolicy{
+		&agenticv1alpha2.XAccessPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "policy-targeting-other-backend", Namespace: ns},
-			Spec: agenticv1alpha1.AccessPolicySpec{
+			Spec: agenticv1alpha2.AccessPolicySpec{
 				TargetRefs: []gatewayv1.LocalPolicyTargetReferenceWithSectionName{{
 					LocalPolicyTargetReference: gatewayv1.LocalPolicyTargetReference{
 						Group: gatewayv1.Group(agenticv0alpha0.GroupName),
@@ -581,11 +480,11 @@ func TestFindAccessPoliciesForTarget(t *testing.T) {
 
 	agenticClient := agenticclient.NewSimpleClientset(policies...)
 	agenticInformerFactory := agenticinformers.NewSharedInformerFactory(agenticClient, 0)
-	lister := agenticInformerFactory.Agentic().V1alpha1().XAccessPolicies().Lister()
+	lister := agenticInformerFactory.Agentic().V1alpha2().XAccessPolicies().Lister()
 
 	// Populate cache
 	for _, p := range policies {
-		_ = agenticInformerFactory.Agentic().V1alpha1().XAccessPolicies().Informer().GetIndexer().Add(p)
+		_ = agenticInformerFactory.Agentic().V1alpha2().XAccessPolicies().Informer().GetIndexer().Add(p)
 	}
 
 	tr := &Translator{accessPolicyLister: lister}
@@ -611,9 +510,9 @@ func TestFindAccessPoliciesForTargetSorting(t *testing.T) {
 	future := metav1.NewTime(now.Add(1 * time.Hour))
 
 	policies := []runtime.Object{
-		&agenticv1alpha1.XAccessPolicy{
+		&agenticv1alpha2.XAccessPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "policy-future", Namespace: ns, CreationTimestamp: future},
-			Spec: agenticv1alpha1.AccessPolicySpec{
+			Spec: agenticv1alpha2.AccessPolicySpec{
 				TargetRefs: []gatewayv1.LocalPolicyTargetReferenceWithSectionName{{
 					LocalPolicyTargetReference: gatewayv1.LocalPolicyTargetReference{
 						Group: gatewayv1.Group(agenticv0alpha0.GroupName),
@@ -621,14 +520,14 @@ func TestFindAccessPoliciesForTargetSorting(t *testing.T) {
 						Name:  "my-backend",
 					},
 				}},
-				Action: agenticv1alpha1.ActionTypeAllow,
-				Rules:  []agenticv1alpha1.AccessRule{{Name: "rule-1"}},
+				Action: agenticv1alpha2.ActionTypeAllow,
+				Rules:  []agenticv1alpha2.AccessRule{{Name: "rule-1"}},
 			},
 			Status: acceptedStatus,
 		},
-		&agenticv1alpha1.XAccessPolicy{
+		&agenticv1alpha2.XAccessPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "policy-past", Namespace: ns, CreationTimestamp: past},
-			Spec: agenticv1alpha1.AccessPolicySpec{
+			Spec: agenticv1alpha2.AccessPolicySpec{
 				TargetRefs: []gatewayv1.LocalPolicyTargetReferenceWithSectionName{{
 					LocalPolicyTargetReference: gatewayv1.LocalPolicyTargetReference{
 						Group: gatewayv1.Group(agenticv0alpha0.GroupName),
@@ -636,14 +535,14 @@ func TestFindAccessPoliciesForTargetSorting(t *testing.T) {
 						Name:  "my-backend",
 					},
 				}},
-				Action: agenticv1alpha1.ActionTypeAllow,
-				Rules:  []agenticv1alpha1.AccessRule{{Name: "rule-1"}},
+				Action: agenticv1alpha2.ActionTypeAllow,
+				Rules:  []agenticv1alpha2.AccessRule{{Name: "rule-1"}},
 			},
 			Status: acceptedStatus,
 		},
-		&agenticv1alpha1.XAccessPolicy{
+		&agenticv1alpha2.XAccessPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "policy-now", Namespace: ns, CreationTimestamp: now},
-			Spec: agenticv1alpha1.AccessPolicySpec{
+			Spec: agenticv1alpha2.AccessPolicySpec{
 				TargetRefs: []gatewayv1.LocalPolicyTargetReferenceWithSectionName{{
 					LocalPolicyTargetReference: gatewayv1.LocalPolicyTargetReference{
 						Group: gatewayv1.Group(agenticv0alpha0.GroupName),
@@ -651,8 +550,8 @@ func TestFindAccessPoliciesForTargetSorting(t *testing.T) {
 						Name:  "my-backend",
 					},
 				}},
-				Action: agenticv1alpha1.ActionTypeAllow,
-				Rules:  []agenticv1alpha1.AccessRule{{Name: "rule-1"}},
+				Action: agenticv1alpha2.ActionTypeAllow,
+				Rules:  []agenticv1alpha2.AccessRule{{Name: "rule-1"}},
 			},
 			Status: acceptedStatus,
 		},
@@ -660,10 +559,10 @@ func TestFindAccessPoliciesForTargetSorting(t *testing.T) {
 
 	agenticClient := agenticclient.NewSimpleClientset(policies...)
 	agenticInformerFactory := agenticinformers.NewSharedInformerFactory(agenticClient, 0)
-	lister := agenticInformerFactory.Agentic().V1alpha1().XAccessPolicies().Lister()
+	lister := agenticInformerFactory.Agentic().V1alpha2().XAccessPolicies().Lister()
 
 	for _, p := range policies {
-		_ = agenticInformerFactory.Agentic().V1alpha1().XAccessPolicies().Informer().GetIndexer().Add(p)
+		_ = agenticInformerFactory.Agentic().V1alpha2().XAccessPolicies().Informer().GetIndexer().Add(p)
 	}
 
 	tr := &Translator{accessPolicyLister: lister}
@@ -721,25 +620,18 @@ func TestConvertSAtoSPIFFEID(t *testing.T) {
 func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 	tests := []struct {
 		name                   string
-		accessPolicy           *agenticv1alpha1.XAccessPolicy
+		accessPolicy           *agenticv1alpha2.XAccessPolicy
 		expectedRules          map[string]expectedRule // rule name -> expected results in Rules
 		expectedShadowRules    map[string]expectedRule // rule name -> expected results in ShadowRules
 		expectShadowStatPrefix bool
 	}{
 		{
 			name: "one rule with tools",
-			accessPolicy: func() *agenticv1alpha1.XAccessPolicy {
+			accessPolicy: func() *agenticv1alpha2.XAccessPolicy {
 				p := newTestAccessPolicy("policy-1", "default", "dummy", "Gateway", "spiffe://example.com/ns/default/sa/caller")
-				p.Spec.Rules[0].Authorization = &agenticv1alpha1.AuthorizationRule{
-					Type: agenticv1alpha1.AuthorizationRuleTypeInline,
-					MCP: agenticv1alpha1.MCPAttributes{
-						Methods: []agenticv1alpha1.MCPMethod{
-							{
-								Name:   "tools/call",
-								Params: []agenticv1alpha1.MCPMethodParam{"tool-1"},
-							},
-						},
-					},
+				p.Spec.Rules[0].Authorization = &agenticv1alpha2.AuthorizationRule{
+					Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
+					Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-tool", Value: "tool-1"}},
 				}
 				return p
 			}(),
@@ -753,33 +645,6 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 				"rule-1": {
 					principal:   "spiffe://example.com/ns/default/sa/caller",
 					permissions: []string{"tool-1"},
-				},
-			},
-		},
-		{
-			name: "one rule with empty tools",
-			accessPolicy: func() *agenticv1alpha1.XAccessPolicy {
-				p := newTestAccessPolicy("policy-2", "default", "dummy", "Gateway", "spiffe://example.com/ns/default/sa/caller")
-				p.Spec.Rules[0].Authorization = &agenticv1alpha1.AuthorizationRule{
-					Type: agenticv1alpha1.AuthorizationRuleTypeInline,
-					MCP: agenticv1alpha1.MCPAttributes{
-						Methods: []agenticv1alpha1.MCPMethod{},
-					},
-				}
-				return p
-			}(),
-			expectedRules: map[string]expectedRule{
-				"rule-1": {
-					principal:           "spiffe://example.com/ns/default/sa/caller",
-					permissions:         []string{},
-					expectAnyPermission: true,
-				},
-			},
-			expectedShadowRules: map[string]expectedRule{
-				"rule-1": {
-					principal:           "spiffe://example.com/ns/default/sa/caller",
-					permissions:         []string{},
-					expectAnyPermission: true,
 				},
 			},
 		},
@@ -803,50 +668,36 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 		},
 		{
 			name: "multi rule with tools",
-			accessPolicy: &agenticv1alpha1.XAccessPolicy{
+			accessPolicy: &agenticv1alpha2.XAccessPolicy{
 				ObjectMeta: metav1.ObjectMeta{Namespace: "ns-1", Name: "policy-4"},
-				Spec: agenticv1alpha1.AccessPolicySpec{
-					Rules: []agenticv1alpha1.AccessRule{
+				Spec: agenticv1alpha2.AccessPolicySpec{
+					Rules: []agenticv1alpha2.AccessRule{
 						{
 							Name: "rule-1",
-							Source: agenticv1alpha1.AccessRuleSource{
-								Type: agenticv1alpha1.AuthorizationSourceTypeServiceAccount,
-								ServiceAccount: &agenticv1alpha1.AuthorizationSourceServiceAccount{
+							Source: &agenticv1alpha2.AccessRuleSource{
+								Type: agenticv1alpha2.AuthorizationSourceTypeServiceAccount,
+								ServiceAccount: &agenticv1alpha2.AuthorizationSourceServiceAccount{
 									Name:      "my-sa",
 									Namespace: "my-ns",
 								},
 							},
-							Authorization: &agenticv1alpha1.AuthorizationRule{
-								Type: agenticv1alpha1.AuthorizationRuleTypeInline,
-								MCP: agenticv1alpha1.MCPAttributes{
-									Methods: []agenticv1alpha1.MCPMethod{
-										{
-											Name:   "tools/call",
-											Params: []agenticv1alpha1.MCPMethodParam{"tool-a"},
-										},
-									},
-								},
+							Authorization: &agenticv1alpha2.AuthorizationRule{
+								Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
+								Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-tool", Value: "tool-a"}},
 							},
 						},
 						{
 							Name: "rule-2",
-							Source: agenticv1alpha1.AccessRuleSource{
-								Type: agenticv1alpha1.AuthorizationSourceTypeSPIFFE,
-								SPIFFE: func() *agenticv1alpha1.AuthorizationSourceSPIFFE {
-									s := agenticv1alpha1.AuthorizationSourceSPIFFE("spiffe://example.com/ns/default/sa/caller")
+							Source: &agenticv1alpha2.AccessRuleSource{
+								Type: agenticv1alpha2.AuthorizationSourceTypeSPIFFE,
+								SPIFFE: func() *agenticv1alpha2.AuthorizationSourceSPIFFE {
+									s := agenticv1alpha2.AuthorizationSourceSPIFFE("spiffe://example.com/ns/default/sa/caller")
 									return &s
 								}(),
 							},
-							Authorization: &agenticv1alpha1.AuthorizationRule{
-								Type: agenticv1alpha1.AuthorizationRuleTypeInline,
-								MCP: agenticv1alpha1.MCPAttributes{
-									Methods: []agenticv1alpha1.MCPMethod{
-										{
-											Name:   "tools/call",
-											Params: []agenticv1alpha1.MCPMethodParam{"tool-b", "tool-c"},
-										},
-									},
-								},
+							Authorization: &agenticv1alpha2.AuthorizationRule{
+								Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
+								Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-tool", Type: regexMatchType(), Value: "^(tool-b|tool-c)$"}},
 							},
 						},
 					},
@@ -875,29 +726,22 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 		},
 		{
 			name: "one rule with service account in same namespace (empty ns in source)",
-			accessPolicy: &agenticv1alpha1.XAccessPolicy{
+			accessPolicy: &agenticv1alpha2.XAccessPolicy{
 				ObjectMeta: metav1.ObjectMeta{Namespace: "my-ns", Name: "policy-5"},
-				Spec: agenticv1alpha1.AccessPolicySpec{
-					Rules: []agenticv1alpha1.AccessRule{
+				Spec: agenticv1alpha2.AccessPolicySpec{
+					Rules: []agenticv1alpha2.AccessRule{
 						{
 							Name: "rule-1",
-							Source: agenticv1alpha1.AccessRuleSource{
-								Type: agenticv1alpha1.AuthorizationSourceTypeServiceAccount,
-								ServiceAccount: &agenticv1alpha1.AuthorizationSourceServiceAccount{
+							Source: &agenticv1alpha2.AccessRuleSource{
+								Type: agenticv1alpha2.AuthorizationSourceTypeServiceAccount,
+								ServiceAccount: &agenticv1alpha2.AuthorizationSourceServiceAccount{
 									Name: "my-sa",
 									// Namespace is omitted
 								},
 							},
-							Authorization: &agenticv1alpha1.AuthorizationRule{
-								Type: agenticv1alpha1.AuthorizationRuleTypeInline,
-								MCP: agenticv1alpha1.MCPAttributes{
-									Methods: []agenticv1alpha1.MCPMethod{
-										{
-											Name:   "tools/call",
-											Params: []agenticv1alpha1.MCPMethodParam{"tool-1"},
-										},
-									},
-								},
+							Authorization: &agenticv1alpha2.AuthorizationRule{
+								Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
+								Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-tool", Value: "tool-1"}},
 							},
 						},
 					},
@@ -918,23 +762,23 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 		},
 		{
 			name: "external authz",
-			accessPolicy: &agenticv1alpha1.XAccessPolicy{
+			accessPolicy: &agenticv1alpha2.XAccessPolicy{
 				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "policy-ext-auth"},
-				Spec: agenticv1alpha1.AccessPolicySpec{
-					Action: agenticv1alpha1.ActionTypeExternalAuth,
+				Spec: agenticv1alpha2.AccessPolicySpec{
+					Action: agenticv1alpha2.ActionTypeExternalAuth,
 					ExternalAuth: &gatewayv1.HTTPExternalAuthFilter{
 						ExternalAuthProtocol: gatewayv1.HTTPRouteExternalAuthGRPCProtocol,
 						BackendRef: gatewayv1.BackendObjectReference{
 							Name: "ext-auth-svc",
 						},
 					},
-					Rules: []agenticv1alpha1.AccessRule{
+					Rules: []agenticv1alpha2.AccessRule{
 						{
 							Name: "rule-ext-auth",
-							Source: agenticv1alpha1.AccessRuleSource{
-								Type: agenticv1alpha1.AuthorizationSourceTypeSPIFFE,
-								SPIFFE: func() *agenticv1alpha1.AuthorizationSourceSPIFFE {
-									s := agenticv1alpha1.AuthorizationSourceSPIFFE("spiffe://example.com/ns/default/sa/caller")
+							Source: &agenticv1alpha2.AccessRuleSource{
+								Type: agenticv1alpha2.AuthorizationSourceTypeSPIFFE,
+								SPIFFE: func() *agenticv1alpha2.AuthorizationSourceSPIFFE {
+									s := agenticv1alpha2.AuthorizationSourceSPIFFE("spiffe://example.com/ns/default/sa/caller")
 									return &s
 								}(),
 							},
@@ -959,10 +803,10 @@ func TestTranslateAccessPolicyToRBAC(t *testing.T) {
 		},
 		{
 			name: "external authz with empty rules",
-			accessPolicy: &agenticv1alpha1.XAccessPolicy{
+			accessPolicy: &agenticv1alpha2.XAccessPolicy{
 				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "policy-ext-auth-empty-rules"},
-				Spec: agenticv1alpha1.AccessPolicySpec{
-					Action: agenticv1alpha1.ActionTypeExternalAuth,
+				Spec: agenticv1alpha2.AccessPolicySpec{
+					Action: agenticv1alpha2.ActionTypeExternalAuth,
 					ExternalAuth: &gatewayv1.HTTPExternalAuthFilter{
 						ExternalAuthProtocol: gatewayv1.HTTPRouteExternalAuthGRPCProtocol,
 						BackendRef: gatewayv1.BackendObjectReference{
@@ -1134,74 +978,67 @@ func verifyPolicy(t *testing.T, rbacPolicy *rbacconfigv3.Policy, expected expect
 		return
 	}
 
-	// The top level permission should be an AndRules
-	andRules := rbacPolicy.GetPermissions()[0].GetAndRules()
-	if andRules == nil || len(andRules.GetRules()) != 2 {
-		t.Errorf("expected tools permission to have 2 ANDed rules (method and tools)")
+	// Inline rules now match plain HTTP headers. "permissions" holds the expected x-tool values.
+	var exact, regex string
+	found := false
+	for _, perm := range rbacPolicy.GetPermissions() {
+		if e, r, ok := findHeaderMatch(perm, "x-tool"); ok {
+			exact, regex, found = e, r, true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("expected an x-tool header matcher in permissions, found none")
 		return
 	}
-
-	// Rule 1: method must be tools/call
-	methodRule := andRules.GetRules()[0].GetSourcedMetadata()
-	if methodRule == nil || methodRule.GetMetadataMatcher() == nil || methodRule.GetMetadataMatcher().GetFilter() != constants.MCPProxyFilterName {
-		t.Errorf("first AND rule should be sourced metadata from %s", constants.MCPProxyFilterName)
-		return
-	}
-	// Verify Path ["method"]
-	if methodRule.GetMetadataMatcher().GetPath()[0].GetKey() != "method" {
-		t.Errorf("tools/call matcher should have path ['method']")
-	}
-	// Verify Value "tools/call"
-	if methodRule.GetMetadataMatcher().GetValue().GetStringMatch().GetExact() != constants.ToolsCallMethod {
-		t.Errorf("tools/call matcher should match exact string %q", constants.ToolsCallMethod)
-	}
-
-	// Rule 2: tool names match
-	toolsRule := andRules.GetRules()[1].GetSourcedMetadata()
-	if toolsRule == nil || toolsRule.GetMetadataMatcher() == nil {
-		t.Errorf("second AND rule should be tool name matchers")
-		return
-	}
-	// Verify Path ["params", "name"]
-	if toolsRule.GetMetadataMatcher().GetPath()[0].GetKey() != "params" || toolsRule.GetMetadataMatcher().GetPath()[1].GetKey() != "name" {
-		t.Errorf("tools matcher should have path ['params', 'name']")
-	}
-
-	// Verify tool names exactly match
 	if len(expected.permissions) == 1 {
-		// Single tool uses StringMatch directly
-		got := toolsRule.GetMetadataMatcher().GetValue().GetStringMatch().GetExact()
-		if got != expected.permissions[0] {
-			t.Errorf("tool name: expected %q, got %q", expected.permissions[0], got)
+		if exact != expected.permissions[0] {
+			t.Errorf("tool header: expected %q, got %q", expected.permissions[0], exact)
 		}
-	} else {
-		// Multiple tools use OrMatch
-		orMatch := toolsRule.GetMetadataMatcher().GetValue().GetOrMatch()
-		if orMatch == nil {
-			t.Errorf("expected OrMatch for multiple tools")
-			return
+		return
+	}
+	alt := ""
+	for i, tool := range expected.permissions {
+		if i > 0 {
+			alt += "|"
 		}
-		if len(orMatch.GetValueMatchers()) != len(expected.permissions) {
-			t.Errorf("expected %d tools in OrMatch, got %d", len(expected.permissions), len(orMatch.GetValueMatchers()))
-			return
-		}
-		// Convert actual matchers to a map for easy lookup
-		actualTools := make(map[string]bool)
-		for _, v := range orMatch.GetValueMatchers() {
-			actualTools[v.GetStringMatch().GetExact()] = true
-		}
-		for _, expectedTool := range expected.permissions {
-			if !actualTools[expectedTool] {
-				t.Errorf("expected tool %q not found in OrMatch", expectedTool)
-			}
+		alt += tool
+	}
+	if want := "^(" + alt + ")$"; regex != want {
+		t.Errorf("tool header regex: expected %q, got %q", want, regex)
+	}
+}
+
+// findHeaderMatch searches a permission tree for a header matcher with the given name.
+func findHeaderMatch(p *rbacconfigv3.Permission, name string) (exact, regex string, found bool) {
+	if p == nil {
+		return "", "", false
+	}
+	if h := p.GetHeader(); h != nil && h.GetName() == name {
+		return h.GetStringMatch().GetExact(), h.GetStringMatch().GetSafeRegex().GetRegex(), true
+	}
+	for _, sub := range p.GetAndRules().GetRules() {
+		if e, r, ok := findHeaderMatch(sub, name); ok {
+			return e, r, true
 		}
 	}
+	for _, sub := range p.GetOrRules().GetRules() {
+		if e, r, ok := findHeaderMatch(sub, name); ok {
+			return e, r, true
+		}
+	}
+	return "", "", false
+}
+
+func regexMatchType() *gatewayv1.HeaderMatchType {
+	m := gatewayv1.HeaderMatchRegularExpression
+	return &m
 }
 
 func TestTranslateInlineAttributesToRBACPermission(t *testing.T) {
 	tests := []struct {
 		name  string
-		auth  *agenticv1alpha1.AuthorizationRule
+		auth  *agenticv1alpha2.AuthorizationRule
 		check func(*testing.T, *rbacconfigv3.Permission)
 	}{
 		{
@@ -1215,9 +1052,9 @@ func TestTranslateInlineAttributesToRBACPermission(t *testing.T) {
 		},
 		{
 			name: "methods and paths",
-			auth: &agenticv1alpha1.AuthorizationRule{
-				Methods: []agenticv1alpha1.HTTPMethod{"GET", "POST"},
-				Paths: []agenticv1alpha1.HTTPPathMatch{
+			auth: &agenticv1alpha2.AuthorizationRule{
+				Methods: []gatewayv1.HTTPMethod{"GET", "POST"},
+				Paths: []gatewayv1.HTTPPathMatch{
 					{Value: func(s string) *string { return &s }("/health")},
 				},
 			},
@@ -1230,12 +1067,12 @@ func TestTranslateInlineAttributesToRBACPermission(t *testing.T) {
 		},
 		{
 			name: "headers, hosts, and ports",
-			auth: &agenticv1alpha1.AuthorizationRule{
-				Headers: []agenticv1alpha1.HTTPHeaderMatch{
+			auth: &agenticv1alpha2.AuthorizationRule{
+				Headers: []gatewayv1.HTTPHeaderMatch{
 					{Name: "x-role", Value: "admin"},
 				},
-				Hosts: []agenticv1alpha1.Hostname{".example.com"},
-				Ports: []agenticv1alpha1.PortNumber{8080},
+				Hosts: []gatewayv1.Hostname{".example.com"},
+				Ports: []gatewayv1.PortNumber{8080},
 			},
 			check: func(t *testing.T, p *rbacconfigv3.Permission) {
 				andRules := p.GetAndRules()
@@ -1256,16 +1093,12 @@ func TestTranslateInlineAttributesToRBACPermission(t *testing.T) {
 
 func TestTranslateAccessRuleToRBACPolicy(t *testing.T) {
 	tr := &Translator{}
-	rule := agenticv1alpha1.AccessRule{
+	rule := agenticv1alpha2.AccessRule{
 		Name: "test-rule",
-		Authorization: &agenticv1alpha1.AuthorizationRule{
-			Type:    agenticv1alpha1.AuthorizationRuleTypeInline,
-			Methods: []agenticv1alpha1.HTTPMethod{"GET"},
-			MCP: agenticv1alpha1.MCPAttributes{
-				Methods: []agenticv1alpha1.MCPMethod{
-					{Name: "tools/call"},
-				},
-			},
+		Authorization: &agenticv1alpha2.AuthorizationRule{
+			Type:    agenticv1alpha2.AuthorizationRuleTypeInline,
+			Methods: []gatewayv1.HTTPMethod{"GET"},
+			Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-example", Value: "v"}},
 		},
 	}
 	policy := tr.translateAccessRuleToRBACPolicy("default", rule)
