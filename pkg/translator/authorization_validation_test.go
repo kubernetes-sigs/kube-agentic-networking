@@ -99,11 +99,42 @@ func TestTranslateAccessPolicyToRBACSkipsRulesWithMalformedAuthorization(t *test
 			p.Spec.Rules[0].Authorization = tc.auth
 			tr := &Translator{agenticIdentityTrustDomain: testTrustDomain}
 			rbac := tr.translateAccessPolicyToRBAC(p)
+			if rbac.GetRules() == nil || rbac.GetRules().GetAction().String() != "ALLOW" {
+				t.Fatalf("rules must be a non-nil ALLOW set (nil is allow-all in Envoy), got %v", rbac.GetRules())
+			}
 			if got := len(rbac.GetRules().GetPolicies()); got != tc.wantPolicies {
 				t.Errorf("rules: got %d policies, want %d", got, tc.wantPolicies)
 			}
 			if got := len(rbac.GetShadowRules().GetPolicies()); got != tc.wantPolicies {
 				t.Errorf("shadow rules: got %d policies, want %d", got, tc.wantPolicies)
+			}
+		})
+	}
+}
+
+func TestTranslateAccessPolicyToRBACAllRulesInvalidDeniesAll(t *testing.T) {
+	tr := &Translator{}
+	for _, action := range []agenticv1alpha2.AccessPolicyActionType{
+		agenticv1alpha2.ActionTypeAllow, agenticv1alpha2.ActionTypeExternalAuth,
+	} {
+		t.Run(string(action), func(t *testing.T) {
+			spec := agenticv1alpha2.AccessPolicySpec{
+				Action: action,
+				Rules:  []agenticv1alpha2.AccessRule{{Name: "bad"}}, // no source, no authorization
+			}
+			if action == agenticv1alpha2.ActionTypeExternalAuth {
+				spec.ExternalAuth = &gatewayv1.HTTPExternalAuthFilter{
+					ExternalAuthProtocol: gatewayv1.HTTPRouteExternalAuthGRPCProtocol,
+					BackendRef:           gatewayv1.BackendObjectReference{Name: "ext-auth-svc"},
+					GRPCAuthConfig:       &gatewayv1.GRPCAuthConfig{},
+				}
+			}
+			rbac := tr.translateAccessPolicyToRBAC(&agenticv1alpha2.XAccessPolicy{Spec: spec})
+			if rbac.GetRules() == nil || rbac.GetRules().GetAction().String() != "ALLOW" {
+				t.Fatalf("expected a non-nil ALLOW rule set, got %v", rbac.GetRules())
+			}
+			if n := len(rbac.GetRules().GetPolicies()); n != 0 {
+				t.Fatalf("expected deny-all (no allow policies), got %d", n)
 			}
 		})
 	}

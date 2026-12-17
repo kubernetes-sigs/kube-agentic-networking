@@ -177,9 +177,11 @@ func (t *Translator) buildRBACConfigWithCommonPolicies(accessPolicy *agenticv1al
 
 func (t *Translator) mergeAllowPoliciesToRBAC(policies []*agenticv1alpha2.XAccessPolicy) *rbacv3.RBAC {
 	rbacConfig := &rbacv3.RBAC{}
+	hadRules := false
 
 	for _, policy := range policies {
 		for _, rule := range policy.Spec.Rules {
+			hadRules = true
 			policyName := fmt.Sprintf("%s-%s", policy.Name, rule.Name)
 			rbacPolicy := t.translateAccessRuleToRBACPolicy(policy.Namespace, rule)
 			if rbacPolicy == nil {
@@ -191,6 +193,10 @@ func (t *Translator) mergeAllowPoliciesToRBAC(policies []*agenticv1alpha2.XAcces
 		}
 	}
 
+	// Rules existed but all were skipped: deny-all. A nil Rules means allow-all in Envoy.
+	if hadRules && rbacConfig.Rules == nil {
+		rbacConfig.Rules = &rbacconfigv3.RBAC{Action: rbacconfigv3.RBAC_ALLOW, Policies: map[string]*rbacconfigv3.Policy{}}
+	}
 	return rbacConfig
 }
 
@@ -317,6 +323,11 @@ func (t *Translator) translateAccessPolicyToRBAC(accessPolicy *agenticv1alpha2.X
 		}
 	}
 
+	// Rules were declared but none could be translated: deny-all. A nil Rules means allow-all in Envoy
+	// (and, for ExternalAuth, would skip the ext_authz call entirely).
+	if rbacConfig.Rules == nil {
+		rbacConfig.Rules = &rbacconfigv3.RBAC{Action: rbacconfigv3.RBAC_ALLOW, Policies: map[string]*rbacconfigv3.Policy{}}
+	}
 	return rbacConfig
 }
 
@@ -354,11 +365,11 @@ func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rul
 		switch rule.Authorization.Type {
 		case agenticv1alpha2.AuthorizationRuleTypeInline:
 			httpPerm := translateInlineAttributesToRBACPermission(rule.Authorization)
-			if httpPerm != nil {
-				authPerms = []*rbacconfigv3.Permission{httpPerm}
-			} else {
-				authPerms = []*rbacconfigv3.Permission{buildAnyPermission()}
+			if httpPerm == nil {
+				klog.Errorf("Skipping rule %q: inline authorization produced no permission", rule.Name)
+				return nil
 			}
+			authPerms = []*rbacconfigv3.Permission{httpPerm}
 		case agenticv1alpha2.AuthorizationRuleTypeCEL:
 			if rule.Authorization.CEL != nil {
 				ast, err := CompileCelExpression(rule.Authorization.CEL.Expression)
@@ -373,6 +384,10 @@ func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rul
 	}
 
 	if len(authPerms) == 0 {
+		if rule.Authorization != nil {
+			klog.Errorf("Skipping rule %q: authorization produced no permissions", rule.Name)
+			return nil
+		}
 		rbacPolicy.Permissions = []*rbacconfigv3.Permission{buildAnyPermission()}
 	} else {
 		rbacPolicy.Permissions = authPerms
