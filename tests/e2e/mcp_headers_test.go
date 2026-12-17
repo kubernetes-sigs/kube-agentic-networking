@@ -26,10 +26,6 @@ import (
 // on Mcp-Method/Mcp-Name must still work. Enable with E2E_OMIT_MCP_HEADERS=1.
 var omitMCPHeaders = os.Getenv("E2E_OMIT_MCP_HEADERS") == "1"
 
-// spoofMCPHeaders, when set, replaces the Mcp-* headers the helpers would derive
-// from the request body, so tests can send headers that disagree with the body.
-var spoofMCPHeaders map[string]string
-
 // initializeMethodHeader returns the Mcp-Method header for the initialize request.
 // When headers are omitted it returns a harmless dummy so the curl arguments stay paired.
 func initializeMethodHeader() string {
@@ -39,9 +35,11 @@ func initializeMethodHeader() string {
 	return "Mcp-Method: initialize"
 }
 
-// adjustMCPHeaderArgs applies omitMCPHeaders and spoofMCPHeaders to curl "-H" arguments.
-func adjustMCPHeaderArgs(args []string) []string {
-	if !omitMCPHeaders && spoofMCPHeaders == nil {
+// adjustMCPHeaderArgs applies omitMCPHeaders and the per-session spoof overrides to curl "-H" arguments.
+// spoof, when non-nil, replaces the Mcp-* headers derived from the request body, so a test can send
+// headers that disagree with the body. It lives on the session so parallel tests never share it.
+func adjustMCPHeaderArgs(args []string, spoof map[string]string) []string {
+	if !omitMCPHeaders && spoof == nil {
 		return args
 	}
 	out := make([]string, 0, len(args)+4)
@@ -55,7 +53,7 @@ func adjustMCPHeaderArgs(args []string) []string {
 		}
 		out = append(out, args[i])
 	}
-	for k, v := range spoofMCPHeaders {
+	for k, v := range spoof {
 		out = append(out, "-H", k+": "+v)
 	}
 	return out

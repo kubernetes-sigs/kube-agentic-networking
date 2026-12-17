@@ -54,6 +54,16 @@ spec:
       - name: Mcp-Method
         type: RegularExpression
         value: "^(initialize|ping|tools/list|completion/.*|logging/.*|notifications/.*)$"
+  - name: allow-streamable-http
+    source:
+      type: ServiceAccount
+      serviceAccount:
+        name: my-agent
+    authorization:
+      type: Inline
+      methods:
+      - GET
+      - DELETE
 ```
 
 ## Variables

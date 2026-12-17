@@ -232,9 +232,9 @@ func TestControllerE2E(t *testing.T) {
 
 	t.Run("Case 5b: spoofed Mcp-Name must not bypass the tool allow-list", func(t *testing.T) {
 		// Both policies allow only get-sum. The headers claim get-sum, the body calls get-env.
-		spoofMCPHeaders = map[string]string{"Mcp-Method": "tools/call", "Mcp-Name": "get-sum"}
-		defer func() { spoofMCPHeaders = nil }()
-		mcp.assertToolCallForbidden(t, "get-env", `{}`)
+		spoofed := *mcp // copy: the override must not leak into other parallel tests
+		spoofed.spoofHeaders = map[string]string{"Mcp-Method": "tools/call", "Mcp-Name": "get-sum"}
+		spoofed.assertToolCallForbidden(t, "get-env", `{}`)
 	})
 
 	t.Run("Case 6: CEL policy (allows only get-sum)", func(t *testing.T) {
@@ -825,6 +825,8 @@ type mcpTestSession struct {
 	certPath  string
 	keyPath   string
 	caPath    string
+	// spoofHeaders, when set, replaces the Mcp-* headers derived from the request body.
+	spoofHeaders map[string]string
 }
 
 func mcpGatewayURL(gatewayIP, mcpPath string) string {
@@ -976,7 +978,7 @@ func (m *mcpTestSession) doMCPRequest(t *testing.T, method, paramsJSON string) (
 		"-H", fmt.Sprintf("Mcp-Method: %s", method),
 	}
 	args = append(args, nameHdr...)
-	args = adjustMCPHeaderArgs(args)
+	args = adjustMCPHeaderArgs(args, m.spoofHeaders)
 	args = append(args, "--data-raw", data, mcpGatewayURL(m.gatewayIP, m.mcpPath))
 	out, err := runKubectlOutput(t, args...)
 	if err != nil {
