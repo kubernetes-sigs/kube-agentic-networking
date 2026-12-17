@@ -221,6 +221,16 @@ Want to see policy changes in action? Let's flip the script for the `local-mcp-b
              - name: Mcp-Method
                type: RegularExpression
                value: "^(initialize|ping|tools/list|completion/.*|logging/.*|notifications/.*)$"
+       - name: base-protocol-for-adk-agent-sa-local-streamable-http
+         source:
+           type: ServiceAccount
+           serviceAccount:
+             name: adk-agent-sa
+         authorization:
+           type: Inline
+           methods:
+             - GET
+             - DELETE
    ```
 
 2. **Apply the updated policy**:
