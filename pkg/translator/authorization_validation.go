@@ -19,6 +19,7 @@ package translator
 import (
 	"errors"
 	"fmt"
+	"regexp"
 
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -49,9 +50,15 @@ func ValidateSource(src *agenticv1alpha2.AccessRuleSource) error {
 		if src.SPIFFE == nil || *src.SPIFFE == "" {
 			return errors.New("spiffe must be specified when source type is 'SPIFFE'")
 		}
+		if src.ServiceAccount != nil {
+			return errors.New("serviceAccount must not be specified when source type is 'SPIFFE'")
+		}
 	case agenticv1alpha2.AuthorizationSourceTypeServiceAccount:
 		if src.ServiceAccount == nil || src.ServiceAccount.Name == "" {
 			return errors.New("serviceAccount must be specified when source type is 'ServiceAccount'")
+		}
+		if src.SPIFFE != nil {
+			return errors.New("spiffe must not be specified when source type is 'ServiceAccount'")
 		}
 	default:
 		return fmt.Errorf("unsupported source type %q", src.Type)
@@ -77,6 +84,9 @@ func ValidateAuthorization(auth *agenticv1alpha2.AuthorizationRule) error {
 		if !hasMatcher {
 			return errors.New("Inline authorization must specify at least one matcher (methods, paths, headers, hosts, or ports)")
 		}
+		if err := validateInlineMatchers(auth); err != nil {
+			return err
+		}
 		for _, p := range auth.Paths {
 			if p.Type == nil {
 				continue
@@ -101,11 +111,42 @@ func ValidateAuthorization(auth *agenticv1alpha2.AuthorizationRule) error {
 		if auth.CEL == nil {
 			return errors.New("cel must be specified when type is set to 'CEL'")
 		}
+		if auth.CEL.Expression == "" {
+			return errors.New("cel.expression must not be empty")
+		}
 		if hasMatcher {
 			return errors.New("methods, paths, headers, hosts and ports must not be specified when type is set to 'CEL'")
 		}
 	default:
 		return fmt.Errorf("unsupported authorization type %q", auth.Type)
+	}
+	return nil
+}
+
+// validateInlineMatchers rejects matchers that Envoy would NACK or that would
+// silently match more than intended.
+func validateInlineMatchers(auth *agenticv1alpha2.AuthorizationRule) error {
+	for _, p := range auth.Paths {
+		if p.Value == nil || *p.Value == "" {
+			return errors.New("path match value must not be empty")
+		}
+		if p.Type != nil && *p.Type == gatewayv1.PathMatchRegularExpression {
+			if _, err := regexp.Compile(*p.Value); err != nil {
+				return fmt.Errorf("invalid path regular expression %q: %w", *p.Value, err)
+			}
+		}
+	}
+	for _, h := range auth.Headers {
+		if h.Type != nil && *h.Type == gatewayv1.HeaderMatchRegularExpression {
+			if _, err := regexp.Compile(h.Value); err != nil {
+				return fmt.Errorf("invalid header regular expression %q: %w", h.Value, err)
+			}
+		}
+	}
+	for _, port := range auth.Ports {
+		if port < 1 || port > 65535 {
+			return fmt.Errorf("port %d must be between 1 and 65535", port)
+		}
 	}
 	return nil
 }
