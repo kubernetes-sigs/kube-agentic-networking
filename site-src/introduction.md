@@ -70,7 +70,8 @@ Key v1alpha2 concepts:
 
 MCP requests carry their method and, for `tools/call`, the tool name in standard HTTP headers.
 In `spec.rules[].authorization.headers`, match `Mcp-Method` against the MCP method and `Mcp-Name`
-against the tool name. `Mcp-Name` applies to `tools/call`. Base protocol methods such as
+against the tool name. `Mcp-Name` applies to `tools/call` and `prompts/get` (the `name` parameter), and to
+`resources/read`, `resources/subscribe` and `resources/unsubscribe` (the `uri` parameter). Base protocol methods such as
 `initialize` and `tools/list` carry no `Mcp-Name`, so allow them with a separate rule that
 matches `Mcp-Method`.
 

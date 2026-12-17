@@ -548,9 +548,11 @@ function envoy_on_request(handle)
 
   local params = meta["params"]
   if type(params) == "table" then
-    local name = params["name"]
-    if name == nil and type(method) == "string" and string.find(method, "^resources/") then
+    local name
+    if type(method) == "string" and string.find(method, "^resources/") then
       name = params["uri"]
+    else
+      name = params["name"]
     end
     if safe(name) then
       headers:add("mcp-name", name)
