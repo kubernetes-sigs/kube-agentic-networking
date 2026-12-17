@@ -29,6 +29,7 @@ import (
 	agenticv1alpha2 "sigs.k8s.io/kube-agentic-networking/api/v1alpha2"
 	agenticclient "sigs.k8s.io/kube-agentic-networking/k8s/client/clientset/versioned/fake"
 	agenticinformers "sigs.k8s.io/kube-agentic-networking/k8s/client/informers/externalversions"
+	"sigs.k8s.io/kube-agentic-networking/pkg/helpers"
 )
 
 func TestIsPolicyUnderTargetLimit(t *testing.T) {
@@ -235,9 +236,9 @@ func TestIsPolicyUnderTargetLimit(t *testing.T) {
 				},
 			}
 
-			got := c.isPolicyUnderTargetLimit(context.Background(), tt.currentPolicy)
+			got := c.evaluateAccessPolicy(context.Background(), tt.currentPolicy)
 			if got != tt.wantAccepted {
-				t.Errorf("isPolicyUnderTargetLimit() = %v, want %v", got, tt.wantAccepted)
+				t.Errorf("evaluateAccessPolicy() = %v, want %v", got, tt.wantAccepted)
 			}
 
 			// Verify status updates
@@ -255,5 +256,44 @@ func TestIsPolicyUnderTargetLimit(t *testing.T) {
 				t.Errorf("Expected %d status updates, got %d", expectedUpdates, updateCount)
 			}
 		})
+	}
+}
+
+func TestEvaluateAccessPolicyRules(t *testing.T) {
+	inline := func(methods ...gwapiv1.HTTPMethod) *agenticv1alpha2.AuthorizationRule {
+		return &agenticv1alpha2.AuthorizationRule{Type: agenticv1alpha2.AuthorizationRuleTypeInline, Methods: methods}
+	}
+	policy := &agenticv1alpha2.XAccessPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"},
+		Spec: agenticv1alpha2.AccessPolicySpec{
+			TargetRefs: []gwapiv1.LocalPolicyTargetReferenceWithSectionName{{
+				LocalPolicyTargetReference: gwapiv1.LocalPolicyTargetReference{Group: gwapiv1.GroupName, Kind: "Gateway", Name: "gw"},
+			}},
+			Rules: []agenticv1alpha2.AccessRule{{Name: "r", Authorization: inline()}},
+		},
+	}
+	client := agenticclient.NewSimpleClientset(policy)
+	factory := agenticinformers.NewSharedInformerFactory(client, 0)
+	informer := factory.Agentic().V1alpha2().XAccessPolicies()
+	if err := informer.Informer().GetIndexer().Add(policy); err != nil {
+		t.Fatal(err)
+	}
+	c := &Controller{agentic: agenticNetResources{client: client, accessPolicyLister: informer.Lister()}}
+	accepted := func() bool {
+		got, err := client.AgenticV1alpha2().XAccessPolicies("ns").Get(context.Background(), "p", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return helpers.IsXAccessPolicyAccepted(got)
+	}
+
+	if c.evaluateAccessPolicy(context.Background(), policy) || accepted() {
+		t.Fatal("invalid policy must be rejected")
+	}
+
+	fixed := policy.DeepCopy()
+	fixed.Spec.Rules[0].Authorization = inline("GET")
+	if !c.evaluateAccessPolicy(context.Background(), fixed) || !accepted() {
+		t.Fatal("fixed policy must be accepted again")
 	}
 }

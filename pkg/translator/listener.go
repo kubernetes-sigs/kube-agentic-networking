@@ -519,9 +519,18 @@ func buildObservabilityLuaFilter() (*hcm.HttpFilter, error) {
 // mcpHeaderSyncLuaScript makes Mcp-Method and Mcp-Name trustworthy for header-based
 // authorization. It always strips client-supplied values, then sets them from the
 // body metadata parsed by the MCP filter, which must run before this filter.
+// Values containing control characters (NUL, CR, LF, DEL) are never written: Envoy's Lua
+// header API truncates at NUL, which would let RBAC match a prefix while the full payload
+// reaches the backend. Without a header, rules matching on it fail closed.
+// resources/read, resources/subscribe and resources/unsubscribe carry their target in
+// params.uri, which SEP-2243 maps to Mcp-Name.
 // Limitation: names are written verbatim, so non-ASCII values are not Base64-encoded
 // as SEP-2243 describes.
 const mcpHeaderSyncLuaScript = `
+local function safe(v)
+  return type(v) == "string" and v ~= "" and not string.find(v, "[%%z\001-\031\127]")
+end
+
 function envoy_on_request(handle)
   local headers = handle:headers()
   headers:remove("mcp-method")
@@ -533,14 +542,17 @@ function envoy_on_request(handle)
   end
 
   local method = meta["method"]
-  if type(method) == "string" and method ~= "" then
+  if safe(method) then
     headers:add("mcp-method", method)
   end
 
   local params = meta["params"]
   if type(params) == "table" then
     local name = params["name"]
-    if type(name) == "string" and name ~= "" then
+    if name == nil and type(method) == "string" and string.find(method, "^resources/") then
+      name = params["uri"]
+    end
+    if safe(name) then
       headers:add("mcp-name", name)
     end
   end

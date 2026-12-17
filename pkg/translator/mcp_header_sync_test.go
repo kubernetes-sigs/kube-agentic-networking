@@ -17,6 +17,7 @@ limitations under the License.
 package translator
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -57,5 +58,23 @@ func TestBuildMCPHeaderSyncLuaFilter(t *testing.T) {
 	}
 	if strings.Contains(src, "%!") {
 		t.Errorf("script has a formatting error: %s", src)
+	}
+}
+
+func TestMCPHeaderSyncLuaScriptRejectsControlCharsAndHandlesResources(t *testing.T) {
+	// This is the script Envoy receives, after fmt.Sprintf.
+	script := fmt.Sprintf(mcpHeaderSyncLuaScript, "mcp_proxy")
+	if strings.Contains(script, "%!") {
+		t.Fatalf("script has a broken format verb: %s", script)
+	}
+	for _, want := range []string{
+		`[%z\001-\031\127]`,          // control characters are never written
+		`params["uri"]`,              // resources/* carry the target in params.uri
+		`"^resources/"`,              // ...only for resource methods
+		`headers:remove("mcp-name")`, // client-supplied values are always stripped
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("rendered header sync script is missing %q", want)
+		}
 	}
 }
