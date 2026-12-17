@@ -291,8 +291,17 @@ func TestEvaluateAccessPolicyRules(t *testing.T) {
 		t.Fatal("invalid policy must be rejected")
 	}
 
-	fixed := policy.DeepCopy()
+	policies := client.AgenticV1alpha2().XAccessPolicies("ns")
+	fixed, err := policies.Get(context.Background(), "p", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	fixed.Spec.Rules[0].Authorization = inline("GET")
+	// Also move to another target: the old target's condition must not linger.
+	fixed.Spec.TargetRefs[0].Name = "gw2"
+	if fixed, err = policies.Update(context.Background(), fixed, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	if !c.evaluateAccessPolicy(context.Background(), fixed) || !accepted() {
 		t.Fatal("fixed policy must be accepted again")
 	}

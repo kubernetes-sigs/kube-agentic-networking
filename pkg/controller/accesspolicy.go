@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -311,6 +312,17 @@ func (c *Controller) updateAccessPolicyStatus(ctx context.Context, policy *agent
 			return err
 		}
 		policyCopy := fresh.DeepCopy()
+
+		// Drop our conditions for targets the policy no longer references, so a
+		// stale Accepted=False cannot keep the policy rejected.
+		policyCopy.Status.Ancestors = slices.DeleteFunc(policyCopy.Status.Ancestors, func(a gwapiv1.PolicyAncestorStatus) bool {
+			if a.ControllerName != gwapiv1.GatewayController(constants.ControllerName) {
+				return false
+			}
+			return !slices.ContainsFunc(fresh.Spec.TargetRefs, func(ref gwapiv1.LocalPolicyTargetReferenceWithSectionName) bool {
+				return ref.Name == a.AncestorRef.Name && ref.Group == ptr.Deref(a.AncestorRef.Group, "") && ref.Kind == ptr.Deref(a.AncestorRef.Kind, "")
+			})
+		})
 
 		status := metav1.ConditionTrue
 		if !accepted {
