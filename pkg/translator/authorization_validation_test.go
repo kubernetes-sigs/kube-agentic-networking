@@ -139,3 +139,52 @@ func TestTranslateAccessPolicyToRBACAllRulesInvalidDeniesAll(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRuleRejectsUnsafeInputs(t *testing.T) {
+	get := []gatewayv1.HTTPMethod{"GET"}
+	val, empty, badRe := "/x", "", "("
+	pathRe := gatewayv1.PathMatchRegularExpression
+	hdrRe := gatewayv1.HeaderMatchRegularExpression
+	spiffe := agenticv1alpha2.AuthorizationSourceSPIFFE("spiffe://cluster.local/ns/a/sa/b")
+
+	inline := func(a agenticv1alpha2.AuthorizationRule) agenticv1alpha2.AccessRule {
+		a.Type = agenticv1alpha2.AuthorizationRuleTypeInline
+		return agenticv1alpha2.AccessRule{Name: "r", Authorization: &a}
+	}
+	cel := func(expr string) agenticv1alpha2.AccessRule {
+		return agenticv1alpha2.AccessRule{Name: "r", Authorization: &agenticv1alpha2.AuthorizationRule{
+			Type: agenticv1alpha2.AuthorizationRuleTypeCEL,
+			CEL:  &agenticv1alpha2.AccessPolicyCELRule{Expression: expr},
+		}}
+	}
+
+	tests := []struct {
+		name    string
+		rule    agenticv1alpha2.AccessRule
+		wantErr bool
+	}{
+		{"valid methods", inline(agenticv1alpha2.AuthorizationRule{Methods: get}), false},
+		{"valid path", inline(agenticv1alpha2.AuthorizationRule{Paths: []gatewayv1.HTTPPathMatch{{Value: &val}}}), false},
+		{"valid port", inline(agenticv1alpha2.AuthorizationRule{Ports: []gatewayv1.PortNumber{8080}}), false},
+		{"valid cel", cel("true"), false},
+		{"empty path value", inline(agenticv1alpha2.AuthorizationRule{Paths: []gatewayv1.HTTPPathMatch{{Value: &empty}}}), true},
+		{"nil path value", inline(agenticv1alpha2.AuthorizationRule{Paths: []gatewayv1.HTTPPathMatch{{}}}), true},
+		{"invalid path regex", inline(agenticv1alpha2.AuthorizationRule{Paths: []gatewayv1.HTTPPathMatch{{Type: &pathRe, Value: &badRe}}}), true},
+		{"invalid header regex", inline(agenticv1alpha2.AuthorizationRule{Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x", Type: &hdrRe, Value: "("}}}), true},
+		{"port zero", inline(agenticv1alpha2.AuthorizationRule{Ports: []gatewayv1.PortNumber{0}}), true},
+		{"port too large", inline(agenticv1alpha2.AuthorizationRule{Ports: []gatewayv1.PortNumber{70000}}), true},
+		{"empty cel expression", cel(""), true},
+		{"spiffe and serviceAccount both set", agenticv1alpha2.AccessRule{Name: "r", Source: &agenticv1alpha2.AccessRuleSource{
+			Type:           agenticv1alpha2.AuthorizationSourceTypeSPIFFE,
+			SPIFFE:         &spiffe,
+			ServiceAccount: &agenticv1alpha2.AuthorizationSourceServiceAccount{Name: "sa"},
+		}}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := ValidateRule(tc.rule); (err != nil) != tc.wantErr {
+				t.Fatalf("ValidateRule() error = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}
