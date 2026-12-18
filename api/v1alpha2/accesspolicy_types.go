@@ -217,6 +217,15 @@ type AuthorizationRule struct {
 	// All specified headers must match (AND semantics across list items).
 	// Header names must be unique, compared case-insensitively.
 	// If omitted, no header checking is applied.
+	//
+	// Header matchers inspect HTTP request headers without checking them against
+	// the request body. A rule on body-describing headers (such as `Mcp-Method`
+	// and `Mcp-Name`) is only as strong as the backend's (or a verifying
+	// proxy's) check that those headers match the body. Backends that don't
+	// support the protocol version defining those headers may ignore them. For
+	// such rules, also match the protocol version header (for example, MCP's
+	// `MCP-Protocol-Version` for a version requiring header validation) so
+	// requests that omit it or use an older version are not allowed by the rule.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=10
 	// +listType=map
