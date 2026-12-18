@@ -35,9 +35,9 @@ import (
 )
 
 const (
-	agentCertPath = "/run/agent-identity-mtls/credential-bundle.pem"
-	agentKeyPath  = "/run/agent-identity-mtls/credential-bundle.pem"
-	agentCAPath   = "/run/agent-identity-mtls/cluster.local.trust-bundle.pem"
+	agentCertPath = "/run/agent-identity-mtls/tls.crt"
+	agentKeyPath  = "/run/agent-identity-mtls/tls.key"
+	agentCAPath   = "/run/agent-identity-mtls/ca.crt"
 )
 
 var interval = 2 * time.Second

@@ -51,20 +51,10 @@ spec:
           readOnly: true
       volumes:
       - name: agent-identity-mtls
-        projected:
-          sources:
-          - clusterTrustBundle:
-              signerName: kube-agentic-networking.sigs.k8s.io/identity
-              labelSelector:
-                matchLabels:
-                  "kube-agentic-networking.sigs.k8s.io/canarying": "live"
-                  "kube-agentic-networking.sigs.k8s.io/workload-trust-domain": "cluster.local"
-                  "kube-agentic-networking.sigs.k8s.io/peer-trust-domain": "cluster.local"
-              path: cluster.local.trust-bundle.pem
-          - podCertificate:
-              signerName: kube-agentic-networking.sigs.k8s.io/identity
-              keyType: ECDSAP256
-              credentialBundlePath: credential-bundle.pem
+        secret:
+          # Created by the test runner (conformance/tls_setup.go) after the
+          # base manifests are applied; the Pod starts once it exists.
+          secretName: conformance-tester-mtls
 ---
 apiVersion: apps/v1
 kind: Deployment

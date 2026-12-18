@@ -160,8 +160,7 @@ func RunConformanceWithOptions(t *testing.T, opts confsuite.ConformanceOptions) 
 	cSuite.Setup(t, tests.ConformanceTests)
 
 	t.Log("Preparing TLS resources for Gateway")
-	err = PrepareTLSResources(ctx, opts.Clientset, "agentic-conformance-infra")
-	require.NoError(t, err, "error preparing TLS resources")
+	PrepareTLSResources(t, cSuite, "agentic-conformance-infra")
 
 	t.Log("Touching Gateway to force reconciliation")
 	gw := &gatewayv1.Gateway{}
