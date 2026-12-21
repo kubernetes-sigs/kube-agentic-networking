@@ -26,7 +26,11 @@ The CA certificate used to validate client certificates is configured in the `tl
 - **Resource**: Must point to a Kubernetes `ConfigMap` containing a `ca.crt` key.
 
 > [!IMPORTANT]
-> For mTLS to function correctly, you MUST provide both the `CertificateRefs` in the listener and the `CACertificateRefs` in the frontend validation. If `CACertificateRefs` is omitted, the Gateway will fall back to default trust settings (e.g., SPIFFE trust) which may not be what you intended for a custom mTLS setup.
+> For mTLS to function correctly, you MUST provide both the `CertificateRefs` in the listener and the `CACertificateRefs` in the frontend validation. If you set `CertificateRefs` but omit `CACertificateRefs`, the listener serves standard HTTPS and does not require a client certificate. A client may still present one. It is then validated against the default SPIFFE trust bundle, and the connection is rejected if validation fails.
+>
+> Without a required client certificate, a route that no `XAccessPolicy` covers is reachable by any client. Rules that omit `source` also match clients without a certificate, while rules with a `source` deny them.
+>
+> Listeners that omit `CertificateRefs` use the built-in SPIFFE identity and always require a client certificate.
 >
 > For more details on how we are discussing enforcing strict client validation in the long term, see [Issue #254](https://github.com/kubernetes-sigs/kube-agentic-networking/issues/254).
 
