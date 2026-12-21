@@ -18,7 +18,9 @@ package translator
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strings"
 
 	rbacconfigv3 "github.com/envoyproxy/go-control-plane/envoy/config/rbac/v3"
 	routev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
@@ -544,7 +546,21 @@ func translateHTTPPathMatch(path gatewayv1.HTTPPathMatch) *matcherv3.StringMatch
 	case gatewayv1.PathMatchExact:
 		sm.MatchPattern = &matcherv3.StringMatcher_Exact{Exact: val}
 	case gatewayv1.PathMatchPathPrefix:
-		sm.MatchPattern = &matcherv3.StringMatcher_Prefix{Prefix: val}
+		// Gateway API matches PathPrefix element by element: "/api" matches
+		// "/api" and "/api/v1" but not "/apiv2", and a trailing "/" is ignored.
+		// A plain string prefix would also match "/apiv2", so match the prefix
+		// itself or the prefix followed by "/". Envoy's regex matches the whole path.
+		trimmed := strings.TrimSuffix(val, "/")
+		if trimmed == "" {
+			sm.MatchPattern = &matcherv3.StringMatcher_Prefix{Prefix: "/"}
+		} else {
+			sm.MatchPattern = &matcherv3.StringMatcher_SafeRegex{
+				SafeRegex: &matcherv3.RegexMatcher{
+					EngineType: &matcherv3.RegexMatcher_GoogleRe2{GoogleRe2: &matcherv3.RegexMatcher_GoogleRE2{}},
+					Regex:      regexp.QuoteMeta(trimmed) + "(/.*)?",
+				},
+			}
+		}
 	case gatewayv1.PathMatchRegularExpression:
 		sm.MatchPattern = &matcherv3.StringMatcher_SafeRegex{
 			SafeRegex: &matcherv3.RegexMatcher{

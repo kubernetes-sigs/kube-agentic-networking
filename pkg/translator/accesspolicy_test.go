@@ -17,13 +17,17 @@ limitations under the License.
 package translator
 
 import (
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	rbacconfigv3 "github.com/envoyproxy/go-control-plane/envoy/config/rbac/v3"
 	rbacv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/rbac/v3"
+	matcherv3 "github.com/envoyproxy/go-control-plane/envoy/type/matcher/v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
 
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -1112,5 +1116,67 @@ func TestTranslateAccessRuleToRBACPolicy(t *testing.T) {
 	andRules := perms[0].GetAndRules()
 	if andRules == nil || len(andRules.GetRules()) != 2 {
 		t.Fatalf("expected combined AndRules with 2 rules")
+	}
+}
+
+// matchesPath reports whether Envoy would match path with sm. Envoy's
+// SafeRegex must match the whole string.
+func matchesPath(t *testing.T, sm *matcherv3.StringMatcher, path string) bool {
+	t.Helper()
+	switch {
+	case sm.GetExact() != "":
+		return path == sm.GetExact()
+	case sm.GetPrefix() != "":
+		return strings.HasPrefix(path, sm.GetPrefix())
+	case sm.GetSafeRegex() != nil:
+		return regexp.MustCompile("^(?:" + sm.GetSafeRegex().GetRegex() + ")$").MatchString(path)
+	}
+	t.Fatalf("unexpected matcher %v", sm)
+	return false
+}
+
+func TestTranslateHTTPPathMatchPathPrefix(t *testing.T) {
+	tests := []struct {
+		prefix  string
+		match   []string
+		noMatch []string
+	}{
+		{
+			prefix:  "/api",
+			match:   []string{"/api", "/api/", "/api/v1/tools"},
+			noMatch: []string{"/apiv2", "/api-admin", "/ap", "/"},
+		},
+		{
+			prefix:  "/api/",
+			match:   []string{"/api", "/api/", "/api/v1"},
+			noMatch: []string{"/apiv2"},
+		},
+		{
+			prefix:  "/a.b",
+			match:   []string{"/a.b", "/a.b/c"},
+			noMatch: []string{"/axb", "/a.bc"},
+		},
+		{
+			prefix: "/",
+			match:  []string{"/", "/api", "/anything/else"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.prefix, func(t *testing.T) {
+			sm := translateHTTPPathMatch(gatewayv1.HTTPPathMatch{
+				Type:  ptr.To(gatewayv1.PathMatchPathPrefix),
+				Value: ptr.To(tt.prefix),
+			})
+			for _, p := range tt.match {
+				if !matchesPath(t, sm, p) {
+					t.Errorf("PathPrefix %q should match %q (matcher %v)", tt.prefix, p, sm)
+				}
+			}
+			for _, p := range tt.noMatch {
+				if matchesPath(t, sm, p) {
+					t.Errorf("PathPrefix %q should not match %q (matcher %v)", tt.prefix, p, sm)
+				}
+			}
+		})
 	}
 }
