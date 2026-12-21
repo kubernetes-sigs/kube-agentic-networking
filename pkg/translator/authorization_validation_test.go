@@ -59,7 +59,7 @@ func TestTranslateAccessRuleToRBACPolicyFailsClosed(t *testing.T) {
 	ok := agenticv1alpha2.AccessRule{Name: "ok", Source: source, Authorization: &agenticv1alpha2.AuthorizationRule{
 		Type: agenticv1alpha2.AuthorizationRuleTypeInline, Methods: []gatewayv1.HTTPMethod{"GET"},
 	}}
-	if tr.translateAccessRuleToRBACPolicy("ns", ok) == nil {
+	if tr.translateAccessRuleToRBACPolicy("ns", ok, false) == nil {
 		t.Fatal("expected the control rule to translate")
 	}
 
@@ -69,7 +69,7 @@ func TestTranslateAccessRuleToRBACPolicyFailsClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rule := agenticv1alpha2.AccessRule{Name: "bad", Source: source, Authorization: auth}
-			if got := tr.translateAccessRuleToRBACPolicy("ns", rule); got != nil {
+			if got := tr.translateAccessRuleToRBACPolicy("ns", rule, false); got != nil {
 				t.Fatalf("expected the rule to be skipped, got %v", got)
 			}
 		})
