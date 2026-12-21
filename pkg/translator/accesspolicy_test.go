@@ -1089,7 +1089,7 @@ func TestTranslateInlineAttributesToRBACPermission(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := translateInlineAttributesToRBACPermission(tt.auth)
+			got := translateInlineAttributesToRBACPermission(tt.auth, false)
 			tt.check(t, got)
 		})
 	}
@@ -1105,7 +1105,7 @@ func TestTranslateAccessRuleToRBACPolicy(t *testing.T) {
 			Headers: []gatewayv1.HTTPHeaderMatch{{Name: "x-example", Value: "v"}},
 		},
 	}
-	policy := tr.translateAccessRuleToRBACPolicy("default", rule)
+	policy := tr.translateAccessRuleToRBACPolicy("default", rule, false)
 	if policy == nil {
 		t.Fatalf("expected policy, got nil")
 	}
@@ -1166,7 +1166,7 @@ func TestTranslateHTTPPathMatchPathPrefix(t *testing.T) {
 			sm := translateHTTPPathMatch(gatewayv1.HTTPPathMatch{
 				Type:  ptr.To(gatewayv1.PathMatchPathPrefix),
 				Value: ptr.To(tt.prefix),
-			})
+			}, false)
 			for _, p := range tt.match {
 				if !matchesPath(t, sm, p) {
 					t.Errorf("PathPrefix %q should match %q (matcher %v)", tt.prefix, p, sm)
@@ -1178,5 +1178,19 @@ func TestTranslateHTTPPathMatchPathPrefix(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The ExternalAuth gate must not match less than a plain prefix, or requests
+// would skip ext_authz.
+func TestTranslateHTTPPathMatchPathPrefixExtAuthGate(t *testing.T) {
+	sm := translateHTTPPathMatch(gatewayv1.HTTPPathMatch{
+		Type:  ptr.To(gatewayv1.PathMatchPathPrefix),
+		Value: ptr.To("/admin/"),
+	}, true)
+	for _, p := range []string{"/admin", "/admin/x", "/admin%2Fx", "/admin;x", "/adminx"} {
+		if !matchesPath(t, sm, p) {
+			t.Errorf("ExternalAuth gate for PathPrefix /admin/ should match %q (matcher %v)", p, sm)
+		}
 	}
 }

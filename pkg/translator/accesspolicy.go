@@ -185,7 +185,7 @@ func (t *Translator) mergeAllowPoliciesToRBAC(policies []*agenticv1alpha2.XAcces
 		for _, rule := range policy.Spec.Rules {
 			hadRules = true
 			policyName := fmt.Sprintf("%s-%s", policy.Name, rule.Name)
-			rbacPolicy := t.translateAccessRuleToRBACPolicy(policy.Namespace, rule)
+			rbacPolicy := t.translateAccessRuleToRBACPolicy(policy.Namespace, rule, false)
 			if rbacPolicy == nil {
 				continue
 			}
@@ -283,7 +283,8 @@ func (t *Translator) translateAccessPolicyToRBAC(accessPolicy *agenticv1alpha2.X
 	for _, rule := range accessPolicy.Spec.Rules {
 		policyName := rule.Name
 
-		rbacPolicy := t.translateAccessRuleToRBACPolicy(accessPolicy.Namespace, rule)
+		extAuthGate := accessPolicy.Spec.Action == agenticv1alpha2.ActionTypeExternalAuth && accessPolicy.Spec.ExternalAuth != nil
+		rbacPolicy := t.translateAccessRuleToRBACPolicy(accessPolicy.Namespace, rule, extAuthGate)
 		if rbacPolicy == nil {
 			continue
 		}
@@ -333,7 +334,9 @@ func (t *Translator) translateAccessPolicyToRBAC(accessPolicy *agenticv1alpha2.X
 	return rbacConfig
 }
 
-func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rule agenticv1alpha2.AccessRule) *rbacconfigv3.Policy {
+// translateAccessRuleToRBACPolicy translates rule into an RBAC policy. extAuthGate
+// is true when the policy only decides whether ext_authz runs; see translateHTTPPathMatch.
+func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rule agenticv1alpha2.AccessRule, extAuthGate bool) *rbacconfigv3.Policy {
 	source := t.ruleSourceToPrincipalName(policyNamespace, rule.Source)
 
 	var principalIDs []*rbacconfigv3.Principal
@@ -366,7 +369,7 @@ func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rul
 	if rule.Authorization != nil {
 		switch rule.Authorization.Type {
 		case agenticv1alpha2.AuthorizationRuleTypeInline:
-			httpPerm := translateInlineAttributesToRBACPermission(rule.Authorization)
+			httpPerm := translateInlineAttributesToRBACPermission(rule.Authorization, extAuthGate)
 			if httpPerm == nil {
 				klog.Errorf("Skipping rule %q: inline authorization produced no permission", rule.Name)
 				return nil
@@ -398,7 +401,7 @@ func (t *Translator) translateAccessRuleToRBACPolicy(policyNamespace string, rul
 	return rbacPolicy
 }
 
-func translateInlineAttributesToRBACPermission(auth *agenticv1alpha2.AuthorizationRule) *rbacconfigv3.Permission {
+func translateInlineAttributesToRBACPermission(auth *agenticv1alpha2.AuthorizationRule, extAuthGate bool) *rbacconfigv3.Permission {
 	if auth == nil {
 		return nil
 	}
@@ -437,7 +440,7 @@ func translateInlineAttributesToRBACPermission(auth *agenticv1alpha2.Authorizati
 	if len(auth.Paths) > 0 {
 		var pathRules []*rbacconfigv3.Permission
 		for _, path := range auth.Paths {
-			if sm := translateHTTPPathMatch(path); sm != nil {
+			if sm := translateHTTPPathMatch(path, extAuthGate); sm != nil {
 				pathRules = append(pathRules, &rbacconfigv3.Permission{
 					Rule: &rbacconfigv3.Permission_UrlPath{
 						UrlPath: &matcherv3.PathMatcher{
@@ -532,7 +535,13 @@ func translateInlineAttributesToRBACPermission(auth *agenticv1alpha2.Authorizati
 	}
 }
 
-func translateHTTPPathMatch(path gatewayv1.HTTPPathMatch) *matcherv3.StringMatcher {
+// translateHTTPPathMatch translates a path match into an Envoy string matcher.
+//
+// extAuthGate is true when the matcher only decides whether ext_authz runs.
+// There a PathPrefix stays a plain string prefix: matching too much only calls
+// ext_authz more often, while matching element by element would let paths such
+// as "/admin%2Fx" or "/admin;x" skip ext_authz.
+func translateHTTPPathMatch(path gatewayv1.HTTPPathMatch, extAuthGate bool) *matcherv3.StringMatcher {
 	val := ""
 	if path.Value != nil {
 		val = *path.Value
@@ -551,9 +560,12 @@ func translateHTTPPathMatch(path gatewayv1.HTTPPathMatch) *matcherv3.StringMatch
 		// A plain string prefix would also match "/apiv2", so match the prefix
 		// itself or the prefix followed by "/". Envoy's regex matches the whole path.
 		trimmed := strings.TrimSuffix(val, "/")
-		if trimmed == "" {
+		switch {
+		case trimmed == "":
 			sm.MatchPattern = &matcherv3.StringMatcher_Prefix{Prefix: "/"}
-		} else {
+		case extAuthGate:
+			sm.MatchPattern = &matcherv3.StringMatcher_Prefix{Prefix: trimmed}
+		default:
 			sm.MatchPattern = &matcherv3.StringMatcher_SafeRegex{
 				SafeRegex: &matcherv3.RegexMatcher{
 					EngineType: &matcherv3.RegexMatcher_GoogleRe2{GoogleRe2: &matcherv3.RegexMatcher_GoogleRE2{}},
