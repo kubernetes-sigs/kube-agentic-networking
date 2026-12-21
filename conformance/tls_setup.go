@@ -64,7 +64,13 @@ func PrepareTLSResources(t *testing.T, s *confsuite.ConformanceTestSuite, namesp
 	testerSecret := conftls.MustCreateSPIFFEClientCertSecret(t, namespace, testerCertSecretName, testerSPIFFEID, []byte(caConfigMap.Data["ca.crt"]), ca, caKey)
 
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: caConfigMap.Name}}
-	mustCreateOrUpdate(t, s, cm, func() { cm.Data = caConfigMap.Data })
+	// Copy only the CA certificate: the ConfigMap from MustCreateCACertConfigMap
+	// also holds the CA private key, which the Gateway does not need.
+	mustCreateOrUpdate(t, s, cm, func() {
+		cm.Data = map[string]string{
+			corev1.ServiceAccountRootCAKey: caConfigMap.Data[corev1.ServiceAccountRootCAKey],
+		}
+	})
 	for _, want := range []*corev1.Secret{serverSecret, testerSecret} {
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: want.Name}}
 		mustCreateOrUpdate(t, s, secret, func() { secret.Type, secret.Data = want.Type, want.Data })
