@@ -879,9 +879,16 @@ func buildDownstreamTLSContext(lis gatewayv1.Listener, gateway *gatewayv1.Gatewa
 		klog.Warningf("Gateway %s/%s, listener %s has multiple CACertificateRefs, only the first one will be used and the rest will be ignored", gateway.Namespace, gateway.Name, lis.Name)
 	}
 
+	// Require a client certificate when frontend validation configures a CA, or when the
+	// listener uses the built-in SPIFFE identity. A listener that brings its own certificate
+	// without frontend validation serves standard HTTPS. Such a client may still present a
+	// certificate: Envoy validates it against the trust bundle below, so identity-based
+	// access rules keep working and deny clients that present none.
+	requireClientCert := caRef != nil || certRef == nil
+
 	tlsContext := &tlsv3.DownstreamTlsContext{
 		CommonTlsContext:         &tlsv3.CommonTlsContext{},
-		RequireClientCertificate: wrapperspb.Bool(true),
+		RequireClientCertificate: wrapperspb.Bool(requireClientCert),
 	}
 
 	commonTLS := tlsContext.GetCommonTlsContext()

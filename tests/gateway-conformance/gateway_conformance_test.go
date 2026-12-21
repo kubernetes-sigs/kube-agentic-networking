@@ -81,10 +81,7 @@ func conformanceOpts(t *testing.T) suite.ConformanceOptions {
 }
 
 // SkipTests is a list of tests that are skipped in the conformance suite.
-var SkipTests = []suite.ConformanceTest{
-	// https://github.com/kubernetes-sigs/kube-agentic-networking/issues/256
-	tests.HTTPRouteHTTPSListener,
-}
+var SkipTests = []suite.ConformanceTest{}
 
 func skipTestsShortNames(skipTests []suite.ConformanceTest) []string {
 	shortNames := make([]string, len(skipTests))

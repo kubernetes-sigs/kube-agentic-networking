@@ -832,7 +832,7 @@ func verifyListeners(t *testing.T, got []envoyproxytypes.Resource, gotStatuses [
 				lis := res.(*listenerv3.Listener)
 				if lis.GetName() == exp.envoyName {
 					found = true
-					checkListenerMTLS(t, lis, exp.expectedIdentitySDS, exp.expectedTrustSDS)
+					checkListenerTLS(t, lis, exp.expectedIdentitySDS, exp.expectedTrustSDS)
 					checkListenerRBAC(t, lis, exp.gatewayPrincipals, exp.maxBackendPolicies)
 				}
 			}
@@ -971,7 +971,9 @@ func verifySecrets(t *testing.T, got []envoyproxytypes.Resource, expected []stri
 	}
 }
 
-func checkListenerMTLS(t *testing.T, lis *listenerv3.Listener, expectedIdentity, expectedTrust string) {
+func checkListenerTLS(t *testing.T, lis *listenerv3.Listener, expectedIdentity, expectedTrust string) {
+	// Only a listener with its own certificate and no frontend CA serves standard HTTPS.
+	expectedRequireClientCert := expectedIdentity == constants.SpiffeIdentitySdsConfigName || expectedTrust != constants.SpiffeTrustSdsConfigName
 	foundTLS := false
 	for _, fc := range lis.GetFilterChains() {
 		if fc.GetTransportSocket() == nil || fc.GetTransportSocket().GetName() != "envoy.transport_sockets.tls" {
@@ -986,8 +988,8 @@ func checkListenerMTLS(t *testing.T, lis *listenerv3.Listener, expectedIdentity,
 		if common.GetTlsCertificateSdsSecretConfigs()[0].GetName() != expectedIdentity {
 			t.Errorf("Identity SDS config name mismatch: got %s, want %s", common.GetTlsCertificateSdsSecretConfigs()[0].GetName(), expectedIdentity)
 		}
-		if !tlsContext.GetRequireClientCertificate().GetValue() {
-			t.Error("RequireClientCertificate should be true for mTLS")
+		if got := tlsContext.GetRequireClientCertificate().GetValue(); got != expectedRequireClientCert {
+			t.Errorf("RequireClientCertificate mismatch: got %v, want %v", got, expectedRequireClientCert)
 		}
 		if common.GetValidationContextSdsSecretConfig().GetName() != expectedTrust {
 			t.Errorf("Trust SDS config name mismatch: got %s, want %s", common.GetValidationContextSdsSecretConfig().GetName(), expectedTrust)

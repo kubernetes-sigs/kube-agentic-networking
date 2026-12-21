@@ -45,18 +45,20 @@ import (
 
 func TestBuildDownstreamTLSContext(t *testing.T) {
 	tests := []struct {
-		name                 string
-		listener             gatewayv1.Listener
-		gateway              *gatewayv1.Gateway
-		expectedCertSDSName  string
-		expectedTrustSDSName string
+		name                      string
+		listener                  gatewayv1.Listener
+		gateway                   *gatewayv1.Gateway
+		expectedCertSDSName       string
+		expectedTrustSDSName      string
+		expectedRequireClientCert bool
 	}{
 		{
-			name:                 "Default SPIFFE configs",
-			listener:             gatewayv1.Listener{},
-			gateway:              &gatewayv1.Gateway{},
-			expectedCertSDSName:  constants.SpiffeIdentitySdsConfigName,
-			expectedTrustSDSName: constants.SpiffeTrustSdsConfigName,
+			name:                      "Default SPIFFE configs",
+			listener:                  gatewayv1.Listener{},
+			gateway:                   &gatewayv1.Gateway{},
+			expectedCertSDSName:       constants.SpiffeIdentitySdsConfigName,
+			expectedTrustSDSName:      constants.SpiffeTrustSdsConfigName,
+			expectedRequireClientCert: true,
 		},
 		{
 			name: "Custom per-port CA trust not matching the Listener port",
@@ -88,8 +90,9 @@ func TestBuildDownstreamTLSContext(t *testing.T) {
 					},
 				},
 			},
-			expectedCertSDSName:  constants.SpiffeIdentitySdsConfigName,
-			expectedTrustSDSName: constants.SpiffeTrustSdsConfigName,
+			expectedCertSDSName:       constants.SpiffeIdentitySdsConfigName,
+			expectedTrustSDSName:      constants.SpiffeTrustSdsConfigName,
+			expectedRequireClientCert: true,
 		},
 		{
 			name: "Custom per-port CA trust matching Listener port",
@@ -121,8 +124,9 @@ func TestBuildDownstreamTLSContext(t *testing.T) {
 					},
 				},
 			},
-			expectedCertSDSName:  constants.SpiffeIdentitySdsConfigName,
-			expectedTrustSDSName: "test-ns-my-port-ca",
+			expectedCertSDSName:       constants.SpiffeIdentitySdsConfigName,
+			expectedTrustSDSName:      "test-ns-my-port-ca",
+			expectedRequireClientCert: true,
 		},
 		{
 			name: "Custom default CA client validation without cert",
@@ -149,8 +153,9 @@ func TestBuildDownstreamTLSContext(t *testing.T) {
 					},
 				},
 			},
-			expectedCertSDSName:  constants.SpiffeIdentitySdsConfigName,
-			expectedTrustSDSName: "test-ns-my-port-ca",
+			expectedCertSDSName:       constants.SpiffeIdentitySdsConfigName,
+			expectedTrustSDSName:      "test-ns-my-port-ca",
+			expectedRequireClientCert: true,
 		},
 		{
 			name: "Custom cert with default CA trust",
@@ -184,8 +189,71 @@ func TestBuildDownstreamTLSContext(t *testing.T) {
 					},
 				},
 			},
-			expectedCertSDSName:  "test-ns-my-cert",
-			expectedTrustSDSName: "test-ns-my-port-ca",
+			expectedCertSDSName:       "test-ns-my-cert",
+			expectedTrustSDSName:      "test-ns-my-port-ca",
+			expectedRequireClientCert: true,
+		},
+		{
+			name: "Custom cert without frontend validation",
+			listener: gatewayv1.Listener{
+				Port: 8443,
+				TLS: &gatewayv1.ListenerTLSConfig{
+					CertificateRefs: []gatewayv1.SecretObjectReference{
+						{
+							Name: "my-cert",
+						},
+					},
+				},
+			},
+			gateway: &gatewayv1.Gateway{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: "test-ns",
+				},
+			},
+			expectedCertSDSName:       "test-ns-my-cert",
+			expectedTrustSDSName:      constants.SpiffeTrustSdsConfigName,
+			expectedRequireClientCert: false,
+		},
+		{
+			name: "Custom cert with per-port config that overrides default CA trust",
+			listener: gatewayv1.Listener{
+				Port: 8443,
+				TLS: &gatewayv1.ListenerTLSConfig{
+					CertificateRefs: []gatewayv1.SecretObjectReference{
+						{
+							Name: "my-cert",
+						},
+					},
+				},
+			},
+			gateway: &gatewayv1.Gateway{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: "test-ns",
+				},
+				Spec: gatewayv1.GatewaySpec{
+					TLS: &gatewayv1.GatewayTLSConfig{
+						Frontend: &gatewayv1.FrontendTLSConfig{
+							Default: gatewayv1.TLSConfig{
+								Validation: &gatewayv1.FrontendTLSValidation{
+									CACertificateRefs: []gatewayv1.ObjectReference{
+										{
+											Name: "my-port-ca",
+										},
+									},
+								},
+							},
+							PerPort: []gatewayv1.TLSPortConfig{
+								{
+									Port: 8443,
+								},
+							},
+						},
+					},
+				},
+			},
+			expectedCertSDSName:       "test-ns-my-cert",
+			expectedTrustSDSName:      constants.SpiffeTrustSdsConfigName,
+			expectedRequireClientCert: false,
 		},
 	}
 
@@ -205,9 +273,9 @@ func TestBuildDownstreamTLSContext(t *testing.T) {
 				t.Fatalf("failed to unmarshal any to DownstreamTlsContext: %v", err)
 			}
 
-			// Verify mTLS requirement
-			if tlsContext.GetRequireClientCertificate() == nil || !tlsContext.GetRequireClientCertificate().GetValue() {
-				t.Errorf("RequireClientCertificate should be true for mTLS")
+			// Verify whether a client certificate is required
+			if got := tlsContext.GetRequireClientCertificate().GetValue(); got != tt.expectedRequireClientCert {
+				t.Errorf("RequireClientCertificate mismatch: got %v, want %v", got, tt.expectedRequireClientCert)
 			}
 
 			// Verify SDS Config Names
