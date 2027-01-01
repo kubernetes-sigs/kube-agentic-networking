@@ -212,6 +212,18 @@ func buildLocalReplyConfig() *hcm.LocalReplyConfig {
 						AndFilter: &accesslogv3.AndFilter{
 							Filters: []*accesslogv3.AccessLogFilter{
 								{
+									// Only MCP requests get a JSON-RPC reply. The header sync filter
+									// sets mcp-method from the parsed body and drops client values.
+									FilterSpecifier: &accesslogv3.AccessLogFilter_HeaderFilter{
+										HeaderFilter: &accesslogv3.HeaderFilter{
+											Header: &routev3.HeaderMatcher{
+												Name:                 "mcp-method",
+												HeaderMatchSpecifier: &routev3.HeaderMatcher_PresentMatch{PresentMatch: true},
+											},
+										},
+									},
+								},
+								{
 									FilterSpecifier: &accesslogv3.AccessLogFilter_StatusCodeFilter{
 										StatusCodeFilter: &accesslogv3.StatusCodeFilter{
 											Comparison: &accesslogv3.ComparisonFilter{
